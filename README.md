@@ -11,6 +11,15 @@ Imagem do cliente → modelo 3D (Hunyuan3D-2, local na GPU) → STL limpo e em e
 4. **Orçamento**: fatia o STL com o CLI do OrcaSlicer usando seus perfis de usuário (impressora/processo/filamento) e lê tempo e gramas do G-code. Sem perfil de filamento configurado, usa uma estimativa por volume.
    `total = max(mínimo, (material×(1+perdas) + máquina + energia + mão de obra + taxa IA) × (1+margem))`
 
+## Multicolor (até 4 cores)
+
+Aba **Cores** de cada variação:
+
+1. **Pintar regiões (multicolor)**: "Detectar regiões" divide a malha nos vincos (onde uma parte encontra a outra), com agrupamento hierárquico sobre a concavidade. Monte a paleta (até 4 cores, cada uma com seu material) e clique nas regiões do modelo para pintar. O botão direito volta para a cor base. O app gera um **3MF pintado** (atributo `paint_color` do Orca/Bambu), que abre no OrcaSlicer já com as cores, e o orçamento **Multicolor** fatia esse 3MF com um filamento por cor. Tempo e purga das trocas já entram no cálculo.
+2. **Peças para colar**: cada cor vira um sólido fechado separado. A superfície externa é a original e as faces de colagem ficam na divisa interna entre as cores. Baixe os STLs (ou o ZIP) e use o orçamento **Peças separadas**, que fatia cada peça com o material da sua cor e soma o tempo de colagem por peça (Configurações → "Colagem/acabamento por peça").
+
+A pintura sobrevive a redimensionamentos e a uma nova detecção de regiões.
+
 ## Estrutura
 ```
 backend/app/ai/hunyuan.py     imagem → malha (Hunyuan3D-2 / 2mini, turbo)

@@ -87,3 +87,20 @@ table.edit input, table.edit select { width: 100%; }
 .size-editor input { width: 110px; }
 .size-editor .lock { font-size: 16px; padding: 6px 10px; }
 .size-editor .lock.on { background: #fdecd5; border-color: var(--accent); }
+.viewer.painting canvas { cursor: crosshair; }
+.colors .row label { min-width: 180px; }
+.palette { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; align-items: stretch; }
+.swatch { display: flex; gap: 8px; align-items: center; border: 2px solid var(--line); border-radius: 8px; padding: 6px 8px; cursor: pointer; background: #fff; }
+.swatch.on { border-color: var(--accent); box-shadow: 0 0 0 3px #fdecd5; }
+.swatch input[type=color] { width: 38px; height: 38px; padding: 0; border: 0; background: none; cursor: pointer; }
+.swatch strong { display: block; font-size: 12px; }
+.swatch select { font-size: 12px; padding: 3px 5px; }
+.swatch small { display: block; font-size: 11px; }
+.swatch button { padding: 2px 7px; font-size: 11px; }
+.regions { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0; }
+.regions button { font-size: 12px; padding: 3px 8px; display: inline-flex; gap: 5px; align-items: center; }
+.regions i, i.dot { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 1px solid #0003; vertical-align: middle; }
+table.parts { width: 100%; border-collapse: collapse; font-size: 13px; margin: 8px 0; }
+table.parts th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; }
+table.parts td { padding: 4px 6px 4px 0; border-bottom: 1px solid #f0ede7; }
+.tabs button:disabled { opacity: .45; }

@@ -9,6 +9,10 @@ class PriceInputs:
     filament_g: float
     print_time_s: float
     quantity: int = 1
+    # multicolor/peças: [(gramas, R$/kg)] por filamento; se vazio usa filament_g × rates.filament_cost_per_kg
+    filaments: list[tuple[float, float]] | None = None
+    extra_labor_min: float = 0.0  # ex.: colagem/montagem das peças, por unidade
+    color_changes: int = 0  # informativo
 
 
 @dataclass
@@ -22,6 +26,7 @@ class Rates:
     post_process_min: float = 15.0  # remoção de suporte, acabamento (por peça)
     modeling_min: float = 20.0  # revisão/ajuste do modelo IA (por pedido)
     ai_fee: float = 0.0  # taxa fixa opcional de geração
+    assembly_min_per_part: float = 5.0  # colagem/acabamento por peça separada
     margin_pct: float = 60.0
     minimum_price: float = 30.0
 
@@ -55,10 +60,14 @@ def compute_quote(inp: PriceInputs, rates: Rates) -> Quote:
     grams = inp.filament_g * q
     hours = inp.print_time_s / 3600 * q
 
-    material = grams / 1000 * rates.filament_cost_per_kg * (1 + rates.waste_pct / 100)
+    if inp.filaments:
+        raw = sum(g * c / 1000 for g, c in inp.filaments) * q
+    else:
+        raw = grams / 1000 * rates.filament_cost_per_kg
+    material = raw * (1 + rates.waste_pct / 100)
     machine = hours * rates.machine_cost_per_h
     energy = hours * rates.printer_power_w / 1000 * rates.energy_cost_per_kwh
-    labor_min = rates.post_process_min * q + rates.modeling_min
+    labor_min = (rates.post_process_min + inp.extra_labor_min) * q + rates.modeling_min
     labor = labor_min / 60 * rates.labor_cost_per_h
 
     subtotal = material + machine + energy + labor + rates.ai_fee
@@ -81,5 +90,6 @@ def compute_quote(inp: PriceInputs, rates: Rates) -> Quote:
         minimum_applied=minimum_applied,
         hours=round(hours, 2),
         grams=round(grams, 1),
-        breakdown={"labor_min": labor_min, "quantity": q},
+        breakdown={"labor_min": labor_min, "quantity": q, "color_changes": inp.color_changes,
+                   "filaments": [{"g": round(g * q, 2), "cost_per_kg": c} for g, c in (inp.filaments or [])]},
     )

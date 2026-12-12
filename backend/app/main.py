@@ -17,6 +17,7 @@ from sqlmodel import Session, select
 from .config import AI_MODELS, ROOT, settings
 from .models import Job, Material, QuoteRecord, engine, get_setting, init_db, set_setting
 from .pricing import PriceInputs, Rates, compute_quote
+from . import colorsvc
 from .slicer import orca
 from .worker import build_variant, enqueue, job_dir, queue_size, start_worker
 
@@ -291,7 +292,12 @@ def reprocess(job_id: str, index: int, body: dict = Body(...)):
         elif "height_mm" in body:
             params.pop("size_mm", None)  # só altura: volta à escala proporcional
         raw = trimesh.load(job_dir(job_id) / v["raw"], force="mesh")
+        old_mesh = trimesh.load(job_dir(job_id) / v["stl"], force="mesh") if v.get("color") else None
         new_v = build_variant(job_id, index, raw, params, v.get("seed"), ai_y_up=v.get("ai_y_up", True))
+        if old_mesh is not None:
+            cs = colorsvc.after_reprocess(job_dir(job_id), index, old_mesh, v, new_v)
+            if cs:
+                new_v["color"] = cs
         variants = list(job.variants)
         variants[index] = new_v
         job.variants, job.params, job.selected = variants, params, index
@@ -320,47 +326,207 @@ def regenerate(job_id: str, body: dict = Body(default={})):
 
 
 # ------------------------------------------------------------------ orçamento
+# ------------------------------------------------------------------ cores (multicolor / peças)
+def _variant(s: Session, job_id: str, index: int) -> tuple[Job, dict]:
+    job = _job(s, job_id)
+    if job.status != "done" or index >= len(job.variants):
+        raise HTTPException(404, "Variação indisponível")
+    return job, dict(job.variants[index])
+
+
+def _save_color(s: Session, job: Job, index: int, state: dict | None) -> dict:
+    variants = [dict(v) for v in job.variants]
+    if state is None:
+        variants[index].pop("color", None)
+    else:
+        variants[index]["color"] = state
+    job.variants = variants
+    s.add(job)
+    s.commit()
+    s.refresh(job)
+    return job.variants[index]
+
+
+@app.post("/api/jobs/{job_id}/variants/{index}/regions")
+def detect_regions(job_id: str, index: int, body: dict = Body(default={})):
+    """Divide o modelo em regiões pelos vincos. body: max_regions (2-30), min_area_pct, scale_pct."""
+    with Session(engine) as s:
+        job, v = _variant(s, job_id, index)
+        mr = int(body.get("max_regions", 8))
+        if not 2 <= mr <= 30:
+            raise HTTPException(400, "Número de regiões deve ficar entre 2 e 30")
+        state = colorsvc.compute_regions(job_dir(job_id), index, v, body)
+        return _save_color(s, job, index, state)
+
+
+@app.put("/api/jobs/{job_id}/variants/{index}/colors")
+def save_colors(job_id: str, index: int, body: dict = Body(...)):
+    """body: palette [{hex, material_id}] (até 4), region_slots [slot por região]."""
+    with Session(engine) as s:
+        job, v = _variant(s, job_id, index)
+        try:
+            state = colorsvc.set_colors(job_dir(job_id), index, v, body.get("palette") or [], body.get("region_slots") or [])
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return _save_color(s, job, index, state)
+
+
+@app.post("/api/jobs/{job_id}/variants/{index}/split")
+def split_colors(job_id: str, index: int, body: dict = Body(default={})):
+    """Gera um sólido fechado por cor, para imprimir separado e colar."""
+    with Session(engine) as s:
+        job, v = _variant(s, job_id, index)
+        res = int(body.get("resolution", 160))
+        if not 60 <= res <= 320:
+            raise HTTPException(400, "Resolução entre 60 e 320")
+        try:
+            state = colorsvc.split_parts(job_dir(job_id), index, v, res)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return _save_color(s, job, index, state)
+
+
+@app.delete("/api/jobs/{job_id}/variants/{index}/colors")
+def clear_colors(job_id: str, index: int):
+    with Session(engine) as s:
+        job, _ = _variant(s, job_id, index)
+        d = job_dir(job_id)
+        for pat in (f"regions_{index}.*", f"slots_{index}.npy", f"variant_{index}_cores.3mf", f"variant_{index}_parte_*.stl", f"variant_{index}_pecas.zip"):
+            for f in d.glob(pat):
+                f.unlink(missing_ok=True)
+        return _save_color(s, job, index, None)
+
+
+# ------------------------------------------------------------------ orçamento
+def _slicer_overrides(cfg: dict) -> dict:
+    return {
+        "sparse_infill_density": f"{int(cfg.get('infill_pct', 15))}%",
+        "enable_support": "1" if cfg.get("supports") else "0",
+    }
+
+
 @app.post("/api/jobs/{job_id}/quote")
 def make_quote(job_id: str, body: dict = Body(...)):
-    """body: variant, material_id, quantity, use_slicer, machine, process, infill_pct, supports, rates{...}"""
+    """body: variant, mode (single|multicolor|parts), material_id, quantity, use_slicer,
+    machine, process, infill_pct, supports, rates{...}
+
+    single     — uma cor, material escolhido.
+    multicolor — 3MF pintado, um filamento por cor da paleta (até 4), trocas de cor incluídas no tempo.
+    parts      — cada cor é uma peça separada; fatia cada uma e soma, + colagem por peça.
+    """
+    mode = body.get("mode", "single")
     with Session(engine) as s:
         job = _job(s, job_id)
         if job.status != "done":
             raise HTTPException(409, "Modelo ainda não está pronto")
         vi = int(body.get("variant", job.selected))
         v = job.variants[vi]
-        material = s.get(Material, int(body["material_id"])) if body.get("material_id") else s.exec(select(Material)).first()
-
+        mats = {m.id: m for m in s.exec(select(Material)).all()}
+    default_mat = mats.get(int(body["material_id"])) if body.get("material_id") else next(iter(mats.values()))
     slicer_cfg = {**get_setting("slicer"), **{k: body[k] for k in ("machine", "process", "infill_pct", "supports") if k in body}}
     rates = Rates(**{**get_setting("rates"), **body.get("rates", {})})
-    rates.filament_cost_per_kg = material.cost_per_kg
-    stl = job_dir(job_id) / v["stl"]
+    rates.filament_cost_per_kg = default_mat.cost_per_kg
+    d = job_dir(job_id)
+    can_slice = bool(body.get("use_slicer", True) and slicer_cfg.get("machine") and slicer_cfg.get("process"))
+    infill = float(slicer_cfg.get("infill_pct", 15)) / 100
+    slice_info: dict = {"mode": mode}
+    qty = int(body.get("quantity", 1))
 
-    slice_info: dict = {}
-    sr = None
-    if body.get("use_slicer", True) and slicer_cfg.get("machine") and slicer_cfg.get("process") and material.orca_filament:
-        overrides = {
-            "sparse_infill_density": f"{int(slicer_cfg.get('infill_pct', 15))}%",
-            "enable_support": "1" if slicer_cfg.get("supports") else "0",
-        }
-        try:
-            with _slice_lock:
-                sr = orca.slice_stl(stl, slicer_cfg["machine"], slicer_cfg["process"], material.orca_filament, job_dir(job_id) / f"slice_{vi}", overrides)
-        except Exception as e:  # noqa: BLE001
-            slice_info["slicer_error"] = str(e)[-1500:]
-    if sr is None:
-        st = v["stats"]
-        sr = orca.estimate(st["volume_cm3"], st["area_cm2"], density=material.density, infill=float(slicer_cfg.get("infill_pct", 15)) / 100)
+    def slot_material(slot: int, palette: list) -> Material:
+        mid = palette[slot].get("material_id") if slot < len(palette) else None
+        return mats.get(int(mid)) if mid else default_mat
 
-    slice_info.update({"source": sr.source, "print_time_s": sr.print_time_s, "filament_g": round(sr.filament_g, 2), "filament_mm": sr.filament_mm})
-    if sr.gcode_path:
-        slice_info["gcode"] = str(sr.gcode_path.relative_to(job_dir(job_id))).replace("\\", "/")
+    if mode == "single":
+        material = default_mat
+        sr = None
+        if can_slice and material.orca_filament:
+            try:
+                with _slice_lock:
+                    sr = orca.slice_stl(d / v["stl"], slicer_cfg["machine"], slicer_cfg["process"], material.orca_filament, d / f"slice_{vi}", _slicer_overrides(slicer_cfg))
+            except Exception as e:  # noqa: BLE001
+                slice_info["slicer_error"] = str(e)[-1500:]
+        if sr is None:
+            st = v["stats"]
+            sr = orca.estimate(st["volume_cm3"], st["area_cm2"], density=material.density, infill=infill)
+        inputs = PriceInputs(sr.filament_g, sr.print_time_s, qty)
+        mat_label = material.name
+        slice_info.update({"source": sr.source, "print_time_s": sr.print_time_s, "filament_g": round(sr.filament_g, 2)})
+        if sr.gcode_path:
+            slice_info["gcode"] = str(sr.gcode_path.relative_to(d)).replace("\\", "/")
 
-    q = compute_quote(PriceInputs(sr.filament_g, sr.print_time_s, int(body.get("quantity", 1))), rates)
+    elif mode == "multicolor":
+        cs = v.get("color") or {}
+        if not cs.get("painted_3mf"):
+            raise HTTPException(400, "Pinte as regiões antes de orçar em multicolor")
+        palette = cs["palette"]
+        smats = [slot_material(i, palette) for i in range(len(palette))]
+        sr = None
+        if can_slice and all(m.orca_filament for m in smats):
+            try:
+                with _slice_lock:
+                    sr = orca.slice_stl(d / cs["painted_3mf"], slicer_cfg["machine"], slicer_cfg["process"], [m.orca_filament for m in smats],
+                                        d / f"slice_{vi}_mc", _slicer_overrides(slicer_cfg), colors=[c["hex"] for c in palette])
+            except Exception as e:  # noqa: BLE001
+                slice_info["slicer_error"] = str(e)[-1500:]
+        elif can_slice:
+            slice_info["slicer_error"] = "Algum material da paleta não tem perfil de filamento do Orca: usando estimativa"
+        if sr is not None and sr.per_filament_g:
+            per_g = (sr.per_filament_g + [0.0] * len(smats))[: len(smats)]
+            changes = sr.tool_changes
+        else:
+            st = v["stats"]
+            est = orca.estimate(st["volume_cm3"], st["area_cm2"], density=default_mat.density, infill=infill)
+            shares = cs.get("slot_area_pct") or [100]
+            per_g = [est.filament_g * (shares[i] if i < len(shares) else 0) / 100 for i in range(len(smats))]
+            # estimativa grosseira de troca de cor: ~1 por camada de 0,2 mm em cada cor extra, 90 s e 1,2 g de purga cada
+            extra_colors = max(0, len([x for x in shares if x > 0]) - 1)
+            changes = int(st["size_mm"][2] / 0.2 * extra_colors)
+            per_g = [g + (changes * 1.2 / max(1, extra_colors + 1)) for g in per_g]
+            sr = orca.SliceResult(est.print_time_s + changes * 90, sum(per_g), None, None, "estimate")
+        inputs = PriceInputs(sum(per_g), sr.print_time_s, qty, filaments=[(g, m.cost_per_kg) for g, m in zip(per_g, smats)], color_changes=changes)
+        mat_label = " + ".join(f"{m.name} ({c['hex']})" for m, c in zip(smats, palette))
+        slice_info.update({"source": sr.source, "print_time_s": sr.print_time_s, "filament_g": round(sum(per_g), 2),
+                           "per_filament_g": [round(g, 2) for g in per_g], "tool_changes": changes})
+        if sr.gcode_path:
+            slice_info["gcode"] = str(sr.gcode_path.relative_to(d)).replace("\\", "/")
+
+    elif mode == "parts":
+        cs = v.get("color") or {}
+        if not cs.get("parts"):
+            raise HTTPException(400, "Separe as peças antes de orçar por peças")
+        palette = cs["palette"]
+        total_t, fil, per_part = 0.0, [], []
+        for part in cs["parts"]:
+            m = slot_material(part["slot"], palette)
+            sr = None
+            if can_slice and m.orca_filament:
+                try:
+                    with _slice_lock:
+                        sr = orca.slice_stl(d / part["stl"], slicer_cfg["machine"], slicer_cfg["process"], m.orca_filament,
+                                            d / f"slice_{vi}_p{part['slot'] + 1}", _slicer_overrides(slicer_cfg))
+                except Exception as e:  # noqa: BLE001
+                    slice_info.setdefault("slicer_error", str(e)[-800:])
+            if sr is None:
+                st = part["stats"]
+                sr = orca.estimate(st["volume_cm3"], st["area_cm2"], density=m.density, infill=infill)
+            total_t += sr.print_time_s
+            fil.append((sr.filament_g, m.cost_per_kg))
+            per_part.append({"slot": part["slot"], "hex": part["hex"], "material": m.name, "g": round(sr.filament_g, 2),
+                             "print_time_s": sr.print_time_s, "source": sr.source,
+                             "gcode": str(sr.gcode_path.relative_to(d)).replace("\\", "/") if sr.gcode_path else None})
+        n_parts = len(cs["parts"])
+        inputs = PriceInputs(sum(g for g, _ in fil), total_t, qty, filaments=fil, extra_labor_min=rates.assembly_min_per_part * n_parts)
+        mat_label = " + ".join(f"{p['material']} ({p['hex']})" for p in per_part)
+        slice_info.update({"source": "orca" if all(p["source"] == "orca" for p in per_part) else "estimate",
+                           "print_time_s": total_t, "filament_g": round(sum(g for g, _ in fil), 2), "parts": per_part})
+    else:
+        raise HTTPException(400, "mode deve ser single, multicolor ou parts")
+
+    q = compute_quote(inputs, rates)
     rec = QuoteRecord(
         job_id=job_id,
         variant=vi,
-        inputs={"material": material.name, "material_id": material.id, "quantity": int(body.get("quantity", 1)), "slicer": slicer_cfg, "rates": rates.__dict__},
+        inputs={"mode": mode, "material": mat_label, "material_id": default_mat.id, "quantity": qty, "slicer": slicer_cfg, "rates": rates.__dict__},
         slice=slice_info,
         result=q.dict(),
     )
@@ -369,6 +535,16 @@ def make_quote(job_id: str, body: dict = Body(...)):
         s.commit()
         s.refresh(rec)
         return rec
+
+
+@app.get("/api/jobs/{job_id}/quotes/{quote_id}/gcode/{n}")
+def quote_part_gcode(job_id: str, quote_id: int, n: int):
+    with Session(engine) as s:
+        rec = s.get(QuoteRecord, quote_id)
+        parts = (rec.slice.get("parts") if rec and rec.job_id == job_id else None) or []
+        if n >= len(parts) or not parts[n].get("gcode"):
+            raise HTTPException(404)
+        return FileResponse(job_dir(job_id) / parts[n]["gcode"], filename=f"{job_id}_parte_{parts[n]['slot'] + 1}.gcode")
 
 
 @app.get("/api/jobs/{job_id}/quotes/{quote_id}/gcode")

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, brl, hms, Job, Material, QuoteRecord } from "../api";
+import ColorPanel from "./ColorPanel";
 import ModelViewer from "./ModelViewer";
 import SizeEditor from "./SizeEditor";
 import Selector from "./Selector";
@@ -9,7 +10,8 @@ export default function JobView({ id, onChanged }: { id: string; onChanged: () =
   const [sel, setSel] = useState(0);
   const [flat, setFlat] = useState(0);
   const [materials, setMaterials] = useState<Material[]>([]);
-  const [q, setQ] = useState({ material_id: 0, quantity: 1, infill_pct: 15, supports: true, use_slicer: true });
+  const [q, setQ] = useState({ material_id: 0, quantity: 1, infill_pct: 15, supports: true, use_slicer: true, mode: "single" });
+  const [tab, setTab] = useState<"model" | "colors">("model");
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
   const [stamp, setStamp] = useState(0);
@@ -44,6 +46,10 @@ export default function JobView({ id, onChanged }: { id: string; onChanged: () =
   if (!job) return <div className="panel">Carregando…</div>;
 
   const v = job.variants[sel];
+  const mcOk = !!v?.color && v.color.used_slots.length > 1;
+  const partsOk = !!v?.color?.parts?.length;
+  const mode = q.mode === "multicolor" && !mcOk ? "single" : q.mode === "parts" && !partsOk ? "single" : q.mode;
+
   const run = async (label: string, fn: () => Promise<unknown>) => {
     setBusy(label);
     setErr("");
@@ -86,7 +92,20 @@ export default function JobView({ id, onChanged }: { id: string; onChanged: () =
                 ))}
               </div>
             )}
-            <ModelViewer url={`${api.fileUrl(job.id, v.stl)}?t=${stamp}`} />
+            <div className="tabs">
+              <button className={tab === "model" ? "on" : ""} onClick={() => setTab("model")}>Modelo e dimensões</button>
+              <button className={tab === "colors" ? "on" : ""} onClick={() => setTab("colors")}>
+                Cores {v.color ? `(${v.color.used_slots.length})` : ""}
+              </button>
+            </div>
+            {tab === "colors" ? (
+              <ColorPanel job={job} v={v} onUpdated={load} />
+            ) : (
+              <ModelViewer
+                url={`${api.fileUrl(job.id, v.stl)}?t=${stamp}`}
+                paint={null}
+              />
+            )}
             <div className="stats">
               <span>{v.stats.size_mm.map((n) => n.toFixed(1)).join(" × ")} mm</span>
               <span>{v.stats.volume_cm3.toFixed(1)} cm³</span>
@@ -95,7 +114,7 @@ export default function JobView({ id, onChanged }: { id: string; onChanged: () =
               {v.stats.bodies > 1 && <span className="warn">{v.stats.bodies} corpos</span>}
               {job.kind === "ai" && <span>IA: {job.gen_seconds}s · {job.peak_vram_gb} GB VRAM</span>}
             </div>
-            <div className="row">
+            {tab === "model" && <div className="row">
               <SizeEditor
                 key={`${sel}-${v.stats.size_mm.join("x")}`}
                 current={v.stats.size_mm}
@@ -117,7 +136,10 @@ export default function JobView({ id, onChanged }: { id: string; onChanged: () =
                   window.location.hash = n.id;
                 })}>Gerar novas variações</button>
               )}
-            </div>
+            </div>}
+            {tab === "model" && v.color && v.color.used_slots.length > 1 && (
+              <p className="muted">A pintura em {v.color.used_slots.length} cores acompanha o redimensionamento.</p>
+            )}
           </>
         )}
         {busy && <p className="muted">{busy}…</p>}
@@ -127,8 +149,17 @@ export default function JobView({ id, onChanged }: { id: string; onChanged: () =
       {job.status === "done" && v && (
         <div className="panel">
           <h2>Orçamento</h2>
+          <div className="tabs">
+            <button className={mode === "single" ? "on" : ""} onClick={() => setQ({ ...q, mode: "single" })}>Cor única</button>
+            <button className={mode === "multicolor" ? "on" : ""} disabled={!mcOk} title={mcOk ? "" : "Pinte 2+ cores na aba Cores"} onClick={() => setQ({ ...q, mode: "multicolor" })}>
+              Multicolor ({v.color?.used_slots.length ?? 0} cores, troca automática)
+            </button>
+            <button className={mode === "parts" ? "on" : ""} disabled={!partsOk} title={partsOk ? "" : "Separe as peças na aba Cores"} onClick={() => setQ({ ...q, mode: "parts" })}>
+              Peças separadas ({v.color?.parts?.length ?? 0}) + colagem
+            </button>
+          </div>
           <div className="grid3">
-            <label>Material
+            <label>{mode === "single" ? "Material" : "Material padrão (cores sem material)"}
               <select value={q.material_id} onChange={(e) => setQ({ ...q, material_id: Number(e.target.value) })}>
                 {materials.map((m) => <option key={m.id} value={m.id}>{m.name} — {brl(m.cost_per_kg)}/kg{m.orca_filament ? "" : " (sem perfil Orca)"}</option>)}
               </select>
@@ -139,7 +170,7 @@ export default function JobView({ id, onChanged }: { id: string; onChanged: () =
           <div className="row">
             <label className="row"><input type="checkbox" checked={q.supports} onChange={(e) => setQ({ ...q, supports: e.target.checked })} /> Suportes</label>
             <label className="row"><input type="checkbox" checked={q.use_slicer} onChange={(e) => setQ({ ...q, use_slicer: e.target.checked })} /> Fatiar com OrcaSlicer</label>
-            <button className="primary" disabled={!!busy} onClick={() => run("Fatiando e calculando", () => api.quote(job.id, { ...q, variant: sel }))}>Calcular orçamento</button>
+            <button className="primary" disabled={!!busy} onClick={() => run("Fatiando e calculando", () => api.quote(job.id, { ...q, mode, variant: sel }))}>Calcular orçamento</button>
           </div>
           {(job.quotes ?? []).map((r) => <QuoteCard key={r.id} r={r} job={job} />)}
         </div>
@@ -154,6 +185,8 @@ function QuoteCard({ r, job }: { r: QuoteRecord; job: Job }) {
     `Orçamento — ${job.customer || "cliente"}`,
     `Peça: ${job.image_name} (variação ${r.variant + 1})`,
     `Material: ${r.inputs.material} · Quantidade: ${r.inputs.quantity}`,
+    ...(r.inputs.mode === "multicolor" ? ["Impressão multicolorida (troca automática de filamento)"] : []),
+    ...(r.inputs.mode === "parts" ? [`Peças impressas separadamente por cor e coladas (${r.slice.parts?.length ?? 0} peças)`] : []),
     `Tempo estimado de impressão: ${hms(r.slice.print_time_s * (r.inputs.quantity as number))}`,
     `Valor unitário: ${brl(x.unit_price)}`,
     `Total: ${brl(x.total)}`,
@@ -162,11 +195,12 @@ function QuoteCard({ r, job }: { r: QuoteRecord; job: Job }) {
     <div className="quote">
       <div className="head">
         <strong>{brl(x.total)}</strong>
-        <small>{new Date(r.created_at).toLocaleString("pt-BR")} · var. {r.variant + 1} · {r.inputs.material} × {r.inputs.quantity} · {r.slice.source === "orca" ? "OrcaSlicer" : "estimativa"}</small>
+        <small>{new Date(r.created_at).toLocaleString("pt-BR")} · var. {r.variant + 1} · {r.inputs.material} × {r.inputs.quantity} · {r.slice.source === "orca" ? "OrcaSlicer" : "estimativa"}{r.inputs.mode && r.inputs.mode !== "single" ? ` · ${r.inputs.mode === "parts" ? "peças separadas" : "multicolor"}` : ""}</small>
       </div>
       <table>
         <tbody>
-          <tr><td>Filamento</td><td>{x.grams} g</td><td>{brl(x.material)}</td></tr>
+          <tr><td>Filamento</td><td>{x.grams} g{r.slice.per_filament_g ? ` (${r.slice.per_filament_g.map((g) => g.toFixed(1)).join(" + ")})` : ""}</td><td>{brl(x.material)}</td></tr>
+          {r.slice.tool_changes != null && r.slice.tool_changes > 0 && <tr><td>Trocas de cor</td><td>{r.slice.tool_changes}× (tempo e purga já incluídos)</td><td></td></tr>}
           <tr><td>Máquina</td><td>{hms(x.hours * 3600)}</td><td>{brl(x.machine)}</td></tr>
           <tr><td>Energia</td><td></td><td>{brl(x.energy)}</td></tr>
           <tr><td>Mão de obra</td><td></td><td>{brl(x.labor)}</td></tr>
@@ -176,6 +210,19 @@ function QuoteCard({ r, job }: { r: QuoteRecord; job: Job }) {
           <tr className="total"><td>Total{x.minimum_applied ? " (mínimo)" : ""}</td><td>{brl(x.unit_price)}/un</td><td>{brl(x.total)}</td></tr>
         </tbody>
       </table>
+      {r.slice.parts && (
+        <table className="parts">
+          <tbody>
+            {r.slice.parts.map((p, n) => (
+              <tr key={n}>
+                <td><i className="dot" style={{ background: p.hex }} /> Peça {p.slot + 1}</td>
+                <td>{p.material}</td><td>{p.g.toFixed(1)} g</td><td>{hms(p.print_time_s)}</td>
+                <td>{p.gcode && <a href={`/api/jobs/${job.id}/quotes/${r.id}/gcode/${n}`}>G-code</a>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
       {r.slice.slicer_error && <details><summary className="warn">OrcaSlicer falhou — usada estimativa</summary><pre>{r.slice.slicer_error}</pre></details>}
       <div className="row">
         <button onClick={() => navigator.clipboard.writeText(text)}>Copiar texto para o cliente</button>

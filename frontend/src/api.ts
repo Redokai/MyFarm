@@ -7,7 +7,23 @@ export type MeshStats = {
   size_mm: [number, number, number];
   bodies: number;
 };
-export type Variant = { index: number; seed: number | null; stl: string; stats: MeshStats };
+export type PaletteEntry = { hex: string; material_id: number | null };
+export type ColorPart = { slot: number; stl: string; hex: string; stats: MeshStats };
+export type ColorState = {
+  params: { max_regions: number; min_area_pct: number; scale_pct: number };
+  n_regions: number;
+  region_area_pct: number[];
+  regions_bin: string;
+  palette: PaletteEntry[];
+  region_slots: number[];
+  used_slots: number[];
+  slot_area_pct: number[];
+  painted_3mf: string;
+  parts?: ColorPart[];
+  parts_zip?: string;
+  parts_resolution?: number;
+};
+export type Variant = { index: number; seed: number | null; stl: string; stats: MeshStats; color?: ColorState };
 export type QuoteResult = {
   material: number; machine: number; energy: number; labor: number; ai_fee: number;
   subtotal: number; margin: number; total: number; unit_price: number;
@@ -15,8 +31,12 @@ export type QuoteResult = {
 };
 export type QuoteRecord = {
   id: number; job_id: string; created_at: string; variant: number;
-  inputs: { material: string; quantity: number; [k: string]: unknown };
-  slice: { source: string; print_time_s: number; filament_g: number; gcode?: string; slicer_error?: string };
+  inputs: { material: string; quantity: number; mode?: string; [k: string]: unknown };
+  slice: {
+    source: string; print_time_s: number; filament_g: number; gcode?: string; slicer_error?: string; mode?: string;
+    per_filament_g?: number[]; tool_changes?: number;
+    parts?: { slot: number; hex: string; material: string; g: number; print_time_s: number; source: string; gcode: string | null }[];
+  };
   result: QuoteResult;
 };
 export type Job = {
@@ -81,6 +101,12 @@ export const api = {
   deleteJob: (id: string) => req(`/api/jobs/${id}`, { method: "DELETE" }),
   reprocess: (id: string, i: number, body: object) => req<Job>(`/api/jobs/${id}/variants/${i}/reprocess`, json("POST", body)),
   regenerate: (id: string, body: object) => req<Job>(`/api/jobs/${id}/regenerate`, json("POST", body)),
+  regions: (id: string, i: number, body: object) => req<Variant>(`/api/jobs/${id}/variants/${i}/regions`, json("POST", body)),
+  saveColors: (id: string, i: number, palette: PaletteEntry[], region_slots: number[]) =>
+    req<Variant>(`/api/jobs/${id}/variants/${i}/colors`, json("PUT", { palette, region_slots })),
+  split: (id: string, i: number, resolution: number) => req<Variant>(`/api/jobs/${id}/variants/${i}/split`, json("POST", { resolution })),
+  clearColors: (id: string, i: number) => req<Variant>(`/api/jobs/${id}/variants/${i}/colors`, { method: "DELETE" }),
+  regionLabels: async (id: string, name: string) => new Uint16Array(await (await fetch(`/api/jobs/${id}/files/${name}?t=${Date.now()}`)).arrayBuffer()),
   quote: (id: string, body: object) => req<QuoteRecord>(`/api/jobs/${id}/quote`, json("POST", body)),
   settings: () => req<{ rates: Rates; slicer: SlicerCfg }>("/api/settings"),
   saveSettings: (body: object) => req<{ rates: Rates; slicer: SlicerCfg }>("/api/settings", json("PUT", body)),

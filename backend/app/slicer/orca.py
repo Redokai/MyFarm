@@ -28,6 +28,8 @@ class SliceResult:
     gcode_path: Path | None
     source: str  # "orca" ou "estimate"
     log: str = ""
+    per_filament_g: list[float] | None = None  # gramas por filamento (multicolor), inclui purga
+    tool_changes: int = 0
 
 
 # ---------------------------------------------------------------- perfis
@@ -203,6 +205,29 @@ def parse_gcode(text: str) -> tuple[float, float, float | None]:
     return t, g, mm
 
 
+def parse_per_filament_g(text: str) -> list[float] | None:
+    m = re.search(r";\s*filament used \[g\]\s*=\s*([\d.,\s]+)", text, re.I)
+    if not m:
+        return None
+    return [float(x) for x in re.split(r"[,\s]+", m.group(1).strip()) if x]
+
+
+def count_tool_changes(gcode: Path) -> int:
+    """Trocas de filamento no G-code (T0..T3 em linhas próprias, exceto a seleção inicial)."""
+    n = 0
+    pat = re.compile(rb"^T(\d+)\s*(?:;|$)", re.M)
+    last = None
+    with gcode.open("rb") as f:
+        for chunk_line in f:
+            m = pat.match(chunk_line)
+            if m:
+                t = m.group(1)
+                if last is not None and t != last:
+                    n += 1
+                last = t
+    return n
+
+
 def _read_gcode_meta(p: Path) -> str:
     # metadados ficam no cabeçalho e no rodapé; evita ler arquivos enormes inteiros
     size = p.stat().st_size
@@ -219,9 +244,10 @@ def slice_stl(
     stl: Path,
     machine: str,
     process: str,
-    filament: str,
+    filament: str | list[str],
     out_dir: Path,
     overrides: dict | None = None,
+    colors: list[str] | None = None,
 ) -> SliceResult:
     exe = settings.orca_exe
     if not exe.exists():
@@ -229,16 +255,32 @@ def slice_stl(
     out_dir.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="orca_", dir=out_dir))
 
+    fil_names = [filament] if isinstance(filament, str) else list(filament)
+    n = len(fil_names)
     proc_d = flatten("process", process, machine)
+    if n > 1:
+        # multicolor: sem filament_map com uma entrada por filamento o CLI trava (0xC0000005) ao fatiar 3MF pintado
+        proc_d["filament_map"] = ["1"] * n
+        proc_d.setdefault("flush_volumes_matrix", [("0" if i == j else "280") for i in range(n) for j in range(n)])
+        proc_d.setdefault("flush_volumes_vector", ["140"] * (2 * n))
     for k, v in (overrides or {}).items():
         proc_d[k] = v
     files = {}
-    for kind, data in (("machine", flatten("machine", machine)), ("process", proc_d), ("filament", flatten("filament", filament, machine))):
+    for kind, data in (("machine", flatten("machine", machine)), ("process", proc_d)):
         f = work / f"{kind}.json"
         f.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
         files[kind] = f
+    # um ou vários filamentos (multicolor: um por cor, na ordem dos extrusores/slots)
+    fil_files = []
+    for i, name in enumerate(fil_names):
+        fd = flatten("filament", name, machine)
+        if colors and i < len(colors):
+            fd["filament_colour"] = [colors[i]]
+        f = work / f"filament_{i + 1}.json"
+        f.write_text(json.dumps(fd, ensure_ascii=False, indent=1), encoding="utf-8")
+        fil_files.append(str(f))
 
-    model = work / "model.stl"
+    model = work / f"model{Path(stl).suffix.lower()}"
     shutil.copy(stl, model)
     cmd = [
         str(exe),
@@ -246,7 +288,7 @@ def slice_stl(
         "--orient", "0",
         "--slice", "0",
         "--load-settings", f"{files['machine']};{files['process']}",
-        "--load-filaments", str(files["filament"]),
+        "--load-filaments", ";".join(fil_files),
         "--outputdir", str(work),
         str(model),
     ]
@@ -260,11 +302,12 @@ def slice_stl(
         log += "\nresult.json: " + result_json.read_text(encoding="utf-8", errors="ignore")
     if not gcodes:
         raise RuntimeError(f"OrcaSlicer não gerou G-code (código {cp.returncode}).\n{log[-2000:]}")
-    t, g, mm = parse_gcode(_read_gcode_meta(gcodes[0]))
+    meta = _read_gcode_meta(gcodes[0])
+    t, g, mm = parse_gcode(meta)
     final = out_dir / "model.gcode"
     shutil.move(str(gcodes[0]), final)
     shutil.rmtree(work, ignore_errors=True)
-    return SliceResult(t, g, mm, final, "orca", log[-4000:])
+    return SliceResult(t, g, mm, final, "orca", log[-4000:], per_filament_g=parse_per_filament_g(meta), tool_changes=count_tool_changes(final))
 
 
 def estimate(

@@ -10,6 +10,7 @@ const RATE_LABELS: [string, string][] = [
   ["post_process_min", "Pós-processamento por peça (min)"],
   ["modeling_min", "Revisão/ajuste do modelo por pedido (min)"],
   ["ai_fee", "Taxa fixa de modelagem IA (R$)"],
+  ["assembly_min_per_part", "Colagem/acabamento por peça separada (min)"],
   ["margin_pct", "Margem (%)"],
   ["minimum_price", "Valor mínimo do pedido (R$)"],
 ];
