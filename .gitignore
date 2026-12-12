@@ -1,0 +1,16 @@
+data/
+vendor/
+.venv/
+node_modules/
+frontend/dist/
+__pycache__/
+*.pyc
+.env
+benchmark/results/
+.pytest_cache/
+*.tsbuildinfo
+# fotos de clientes/anúncios: não versionar
+benchmark/images/*
+!benchmark/images/demo.png
+!benchmark/images/052.png
+!benchmark/images/1008.png

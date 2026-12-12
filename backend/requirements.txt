@@ -1,0 +1,32 @@
+# PyTorch (Blackwell / RTX 50xx precisa de CUDA 12.8+):
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+# Hunyuan3D-2 (apenas shape):
+#   pip install -e ../vendor/Hunyuan3D-2
+diffusers>=0.32,<0.36  # compatível com transformers 4.x / huggingface_hub<1
+transformers>=4.48,<5  # 5.x renomeia camadas do DINOv2 e quebra o Hunyuan3D
+accelerate
+einops
+omegaconf
+opencv-python
+tqdm
+trimesh
+pymeshlab
+pygltflib
+rembg
+onnxruntime
+huggingface_hub
+sentencepiece  # tradução PT->EN (MarianMT) para a busca por texto
+sacremoses
+scipy
+networkx
+rtree
+manifold3d
+
+fastapi
+uvicorn[standard]
+python-multipart
+sqlmodel
+pydantic-settings
+
+pytest
+httpx
