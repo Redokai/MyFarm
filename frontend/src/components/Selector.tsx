@@ -163,6 +163,9 @@ export default function Selector({ job, onStarted }: { job: Job; onStarted: () =
             <p className="muted">Sem seleção: a foto inteira será usada com remoção de fundo automática.</p>
           )}
           <button className="primary" disabled={!!busy} onClick={start}>Gerar modelo 3D</button>
+          {Object.keys(job.views ?? {}).length > 0 && (
+            <small className="muted">+ {Object.keys(job.views ?? {}).length} vista(s) extra(s) abaixo → modelo multivista (2mv)</small>
+          )}
         </div>
       </div>
       {err && <p className="error">{err}</p>}

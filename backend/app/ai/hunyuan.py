@@ -10,7 +10,7 @@ from typing import Callable
 import trimesh
 from PIL import Image
 
-from ..config import AI_MODELS, settings
+from ..config import AI_MODELS, MV_MODELS, settings
 
 
 @dataclass
@@ -58,8 +58,9 @@ def ensure_weights(repo: str, subfolder: str) -> None:
 
 
 TURBO_VAE = {
-    "tencent/Hunyuan3D-2": "hunyuan3d-vae-v2-0-turbo",
-    "tencent/Hunyuan3D-2mini": "hunyuan3d-vae-v2-mini-turbo",
+    "tencent/Hunyuan3D-2": ("tencent/Hunyuan3D-2", "hunyuan3d-vae-v2-0-turbo"),
+    "tencent/Hunyuan3D-2mini": ("tencent/Hunyuan3D-2mini", "hunyuan3d-vae-v2-mini-turbo"),
+    "tencent/Hunyuan3D-2mv": ("tencent/Hunyuan3D-2", "hunyuan3d-vae-v2-0-turbo"),
 }
 
 
@@ -86,7 +87,7 @@ class HunyuanGenerator:
         repo, subfolder = AI_MODELS[model_key]
         ensure_weights(repo, subfolder)
         if "turbo" in model_key:
-            ensure_weights(repo, TURBO_VAE[repo])
+            ensure_weights(*TURBO_VAE[repo])
         pipe = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
             repo, subfolder=subfolder, use_safetensors=True, device=settings.device
         )
@@ -94,6 +95,15 @@ class HunyuanGenerator:
             pipe.enable_flashvdm(topk_mode="merge")
         self._pipe = pipe
         self._model_key = model_key
+
+    def unload(self) -> None:
+        """Libera a GPU (ex.: para o gerador de vistas). Chame com self._lock adquirido."""
+        import torch
+
+        self._pipe = None
+        self._model_key = None
+        gc.collect()
+        torch.cuda.empty_cache()
 
     def _remove_bg(self, img: Image.Image) -> Image.Image:
         if self._rembg is None:
@@ -114,7 +124,9 @@ class HunyuanGenerator:
         image: Image.Image,
         p: GenParams,
         progress: Callable[[float, str], None] | None = None,
+        views: dict[str, Image.Image] | None = None,
     ) -> GenResult:
+        """views: vistas extras {left|back|right: imagem}; exige um modelo multivista (2mv)."""
         import torch
 
         progress = progress or (lambda *_: None)
@@ -124,6 +136,12 @@ class HunyuanGenerator:
             self._load(p.model)
             progress(0.08, "Removendo fundo")
             rgba = self.preprocess(image, p.remove_background)
+            cond: Image.Image | dict = rgba
+            if p.model in MV_MODELS:
+                cond = {"front": rgba}
+                for name, im in (views or {}).items():
+                    progress(0.08, f"Removendo fundo da vista {name}")
+                    cond[name] = self.preprocess(im, True)
 
             torch.cuda.reset_peak_memory_stats()
             meshes, seeds = [], []
@@ -137,7 +155,7 @@ class HunyuanGenerator:
                     progress(_base + _span * (step + 1) / p.steps, f"Variação {i + 1}/{n}: passo {step + 1}/{p.steps}")
 
                 out = self._pipe(
-                    image=rgba,
+                    image=cond,
                     num_inference_steps=p.steps,
                     guidance_scale=p.guidance_scale,
                     octree_resolution=p.octree_resolution,
@@ -156,7 +174,12 @@ class HunyuanGenerator:
 class MockGenerator:
     """Gera formas simples sem GPU, para testar a aplicação."""
 
-    def generate(self, image: Image.Image, p: GenParams, progress=None) -> GenResult:
+    def unload(self) -> None:
+        pass
+
+    _lock = threading.Lock()
+
+    def generate(self, image: Image.Image, p: GenParams, progress=None, views=None) -> GenResult:
         progress = progress or (lambda *_: None)
         meshes, seeds = [], []
         for i in range(max(1, p.num_variations)):

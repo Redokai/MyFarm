@@ -4,6 +4,7 @@ import ColorPanel from "./ColorPanel";
 import ModelViewer from "./ModelViewer";
 import SizeEditor from "./SizeEditor";
 import Selector from "./Selector";
+import ViewsPanel from "./ViewsPanel";
 
 export default function JobView({ id, onChanged }: { id: string; onChanged: () => void }) {
   const [job, setJob] = useState<Job | null>(null);
@@ -73,6 +74,7 @@ export default function JobView({ id, onChanged }: { id: string; onChanged: () =
         )}
         {job.status === "error" && <pre className="error">{job.error}</pre>}
         {job.status === "draft" && <Selector job={job} onStarted={() => { setPollKey((k) => k + 1); onChanged(); }} />}
+        {job.status === "draft" && <ViewsPanel job={job} hasCutout={!!job.params.selection} onChange={load} />}
 
         {job.kind === "ai" && job.status !== "draft" && (
           <div className="thumbs">

@@ -46,7 +46,9 @@ export type Job = {
   params: Record<string, any>; variants: Variant[]; selected: number;
   gen_seconds: number; peak_vram_gb: number; error: string;
   quotes?: QuoteRecord[];
+  views?: Partial<Record<ViewName, number>>;
 };
+export type ViewName = "left" | "back" | "right";
 export type Selection = { points: [number, number, number][]; box: number[] | null; area_pct: number; stamp: number };
 export type Detection = { box: number[]; score: number; label: string };
 export type Material = { id?: number; name: string; orca_filament: string; cost_per_kg: number; density: number; active: boolean };
@@ -90,6 +92,14 @@ export const api = {
     req<{ query: string; detections: Detection[]; selection?: Selection }>(`/api/jobs/${id}/detect`, json("POST", { text })),
   segment: (id: string, points: [number, number, number][], box: number[] | null) =>
     req<{ selection: Selection | null }>(`/api/jobs/${id}/segment`, json("POST", { points, box })),
+  uploadView: (id: string, name: ViewName, image: File) => {
+    const f = new FormData();
+    f.append("image", image);
+    return req<Partial<Record<ViewName, number>>>(`/api/jobs/${id}/views/${name}`, { method: "POST", body: f });
+  },
+  deleteView: (id: string, name: ViewName) => req<Partial<Record<ViewName, number>>>(`/api/jobs/${id}/views/${name}`, { method: "DELETE" }),
+  generateViews: (id: string, body: { views: ViewName[]; prompt: string; negative_prompt: string; seed: number }) =>
+    req<{ views: Partial<Record<ViewName, number>> }>(`/api/jobs/${id}/generate-views`, json("POST", body)),
   start: (id: string, body: object = {}) => req<Job>(`/api/jobs/${id}/start`, json("POST", body)),
   createStlJob: (stl: File, height_mm: number, customer: string) => {
     const f = new FormData();

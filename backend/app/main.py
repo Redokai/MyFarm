@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 from sqlmodel import Session, select
 
-from .config import AI_MODELS, ROOT, settings
+from .config import AI_MODELS, MV_MODELS, ROOT, VIEW_NAMES, settings
 from .models import Job, Material, QuoteRecord, engine, get_setting, init_db, set_setting
 from .pricing import PriceInputs, Rates, compute_quote
 from . import colorsvc
@@ -52,7 +52,10 @@ def _job(s: Session, job_id: str) -> Job:
 # ------------------------------------------------------------------ info
 @app.get("/api/health")
 def health():
-    info = {"mock_ai": settings.mock_ai, "queue": queue_size(), "models": list(AI_MODELS), "orca": settings.orca_exe.exists()}
+    from .ai import views as _views
+
+    info = {"mock_ai": settings.mock_ai, "queue": queue_size(), "models": list(AI_MODELS), "orca": settings.orca_exe.exists(),
+            "views_ai": _views.available()}
     try:
         import torch
 
@@ -201,6 +204,15 @@ def start_job(job_id: str, body: dict = Body(default={})):
         params = {**job.params, **body}
         if params.get("model", "2mini") not in AI_MODELS:
             raise HTTPException(400, "Modelo inválido")
+        views = list(_views_of(job_id)) if params.get("use_views", True) else []
+        if views:
+            params["views"] = views
+            if params.get("model") not in MV_MODELS:
+                params["model"] = "2mv-turbo" if "turbo" in str(params.get("model")) else "2mv"
+        else:
+            params.pop("views", None)
+            if params.get("model") in MV_MODELS:
+                params["model"] = "2.0"
         job.params, job.status, job.progress, job.message = params, "queued", 0, "Na fila"
         s.add(job)
         s.commit()
@@ -247,7 +259,80 @@ def get_job(job_id: str):
     with Session(engine) as s:
         job = _job(s, job_id)
         quotes = s.exec(select(QuoteRecord).where(QuoteRecord.job_id == job_id).order_by(QuoteRecord.created_at.desc())).all()
-        return {**job.model_dump(), "quotes": [q.model_dump() for q in quotes]}
+        return {**job.model_dump(), "quotes": [q.model_dump() for q in quotes], "views": _views_of(job_id)}
+
+
+def _views_of(job_id: str) -> dict[str, int]:
+    """Vistas extras presentes: {nome: carimbo de tempo} (para invalidar cache no navegador)."""
+    d = job_dir(job_id)
+    return {n: int((d / f"view_{n}.png").stat().st_mtime * 1000) for n in VIEW_NAMES if (d / f"view_{n}.png").exists()}
+
+
+# ------------------------------------------------------------------ vistas extras (multivista)
+def _check_view(name: str) -> None:
+    if name not in VIEW_NAMES:
+        raise HTTPException(400, f"Vista deve ser uma de {', '.join(VIEW_NAMES)}")
+
+
+@app.post("/api/jobs/{job_id}/views/{name}")
+async def upload_view(job_id: str, name: str, image: UploadFile = File(...)):
+    """Foto real de uma vista (lateral esquerda do personagem, costas, lateral direita)."""
+    _check_view(name)
+    with Session(engine) as s:
+        _draft(s, job_id)
+    try:
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(await image.read())))
+    except Exception:
+        raise HTTPException(400, "Imagem inválida")
+    img.save(job_dir(job_id) / f"view_{name}.png")
+    return _views_of(job_id)
+
+
+@app.delete("/api/jobs/{job_id}/views/{name}")
+def delete_view(job_id: str, name: str):
+    _check_view(name)
+    (job_dir(job_id) / f"view_{name}.png").unlink(missing_ok=True)
+    return _views_of(job_id)
+
+
+@app.post("/api/jobs/{job_id}/generate-views")
+def generate_views(job_id: str, body: dict = Body(default={})):
+    """Gera as vistas por IA a partir do recorte da frente. body: views[], prompt, negative_prompt, seed, steps.
+
+    O prompt corrige o que a frente não mostra (ex.: "sutiã cônico pontiagudo visto de perfil").
+    """
+    from .ai import views as V
+    from .ai.hunyuan import get_generator
+
+    if not V.available():
+        raise HTTPException(501, "Gerador de vistas (MV-Adapter) não instalado em vendor/MV-Adapter")
+    names = [n for n in body.get("views") or list(VIEW_NAMES)]
+    for n in names:
+        _check_view(n)
+    with Session(engine) as s:
+        _draft(s, job_id)
+    d = job_dir(job_id)
+    front = d / "cutout.png"
+    if not front.exists():
+        raise HTTPException(400, "Selecione o objeto na foto antes de gerar as vistas")
+    vp = V.ViewParams(
+        prompt=(body.get("prompt") or V.DEFAULT_PROMPT).strip(),
+        negative_prompt=(body.get("negative_prompt") or V.DEFAULT_NEGATIVE).strip(),
+        seed=int(body.get("seed", 42)),
+        steps=int(body.get("steps", 40)),
+    )
+    gen = get_generator()
+    vg = V.get_view_generator()
+    with gen._lock:  # a GPU é uma só: tira o Hunyuan da memória enquanto gera as vistas
+        gen.unload()
+        try:
+            out = vg.generate(Image.open(front), vp)
+        finally:
+            vg.unload()
+    for n in names:
+        out[n].save(d / f"view_{n}.png")
+    out["grid"].save(d / "views_grid.png")
+    return {"views": _views_of(job_id), "prompt": vp.prompt, "negative_prompt": vp.negative_prompt, "seed": vp.seed}
 
 
 @app.delete("/api/jobs/{job_id}")
@@ -317,7 +402,7 @@ def regenerate(job_id: str, body: dict = Body(default={})):
         s.add(job)
         s.commit()
         s.refresh(job)
-    for n in ("input.png", "mask.png", "cutout.png", "overlay.png"):
+    for n in ("input.png", "mask.png", "cutout.png", "overlay.png", *(f"view_{v}.png" for v in VIEW_NAMES)):
         src = job_dir(job_id) / n
         if src.exists():
             (job_dir(job.id) / n).write_bytes(src.read_bytes())

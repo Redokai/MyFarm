@@ -91,7 +91,12 @@ def process_job(job_id: str) -> None:
         gp.remove_background = False
     else:
         img = Image.open(d / "input.png")
-    res = get_generator().generate(img, gp, progress)
+    views = {}
+    for name in params.get("views") or []:
+        f = d / f"view_{name}.png"
+        if f.exists():
+            views[name] = Image.open(f)
+    res = get_generator().generate(img, gp, progress, views=views or None)
     res.image_rgba.save(d / "input_nobg.png")
 
     _update(job_id, progress=0.97, message="Limpando malha e gerando STL")

@@ -46,4 +46,9 @@ AI_MODELS: dict[str, tuple[str, str]] = {
     "2mini-turbo": ("tencent/Hunyuan3D-2mini", "hunyuan3d-dit-v2-mini-turbo"),
     "2.0": ("tencent/Hunyuan3D-2", "hunyuan3d-dit-v2-0"),
     "2.0-turbo": ("tencent/Hunyuan3D-2", "hunyuan3d-dit-v2-0-turbo"),
+    # multivista: frente + lateral esquerda / costas / lateral direita
+    "2mv": ("tencent/Hunyuan3D-2mv", "hunyuan3d-dit-v2-mv"),
+    "2mv-turbo": ("tencent/Hunyuan3D-2mv", "hunyuan3d-dit-v2-mv-turbo"),
 }
+MV_MODELS = {"2mv", "2mv-turbo"}
+VIEW_NAMES = ("left", "back", "right")  # além da frente (o recorte principal)

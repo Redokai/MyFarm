@@ -11,6 +11,19 @@ Imagem do cliente → modelo 3D (Hunyuan3D-2, local na GPU) → STL limpo e em e
 4. **Orçamento**: fatia o STL com o CLI do OrcaSlicer usando seus perfis de usuário (impressora/processo/filamento) e lê tempo e gramas do G-code. Sem perfil de filamento configurado, usa uma estimativa por volume.
    `total = max(mínimo, (material×(1+perdas) + máquina + energia + mão de obra + taxa IA) × (1+margem))`
 
+## Vistas extras (multivista)
+
+A foto de frente esconde a profundidade: um cone apontando para a câmera e um seio arredondado parecem iguais. Na etapa de seleção, o painel **Vistas extras** aceita a lateral esquerda (rosto virado para a esquerda da imagem), as costas e a lateral direita. Com qualquer vista presente, a geração usa o **Hunyuan3D-2mv**, que funde todas as vistas num único modelo.
+
+- **Fotos reais:** "Enviar foto" em cada vista. O fundo é removido automaticamente.
+- **Por IA (MV-Adapter):** gera as vistas a partir do recorte da frente, com prompt e prompt negativo para corrigir o que a frente não mostra. Requer o MV-Adapter em `vendor/MV-Adapter`:
+
+  ```
+  git clone https://github.com/huanngzh/MV-Adapter vendor/MV-Adapter
+  ```
+
+  Na primeira execução, ele baixa o SDXL base (~7 GB), o VAE fp16-fix e o adaptador.
+
 ## Multicolor (até 4 cores)
 
 Aba **Cores** de cada variação:
