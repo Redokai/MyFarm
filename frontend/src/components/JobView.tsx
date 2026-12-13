@@ -241,12 +241,37 @@ export default function JobView({ id, onChanged }: { id: string; onChanged: () =
   );
 }
 
+const weight = (g: number) =>
+  g >= 1000 ? `${(g / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} kg`
+    : `${g.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} g`;
+
+/** "PLA (#FFF) + PLA (#000)" -> "PLA"; as cores usadas vão no detalhamento. */
+const materialNames = (m: string) => [...new Set(m.split(" + ").map((x) => x.replace(/ \(#[0-9a-f]{6}\)$/i, "")))].join(" + ");
+
+/** Quantidade de material para o texto do cliente: por peça ou cor, por unidade e no total. */
+function materialLines(r: QuoteRecord): string[] {
+  const qty = r.inputs.quantity as number;
+  const per = r.slice.filament_g;
+  const items: string[] = [];
+  if (r.slice.parts) r.slice.parts.forEach((p) => items.push(`  • Peça ${p.slot + 1}, ${p.material}${r.inputs.mode === "parts" ? ` (${p.hex})` : ""}: ${weight(p.g)}`));
+  else if (r.slice.per_filament_g) {
+    const names = r.inputs.material.split(" + ");
+    r.slice.per_filament_g.forEach((g, i) => { if (g > 0) items.push(`  • Cor ${i + 1}${names[i] ? `, ${names[i]}` : ""}: ${weight(g)}`); });
+  }
+  return [
+    `Quantidade de material: ${weight(per)}${qty > 1 ? ` por unidade · ${weight(per * qty)} no total` : ""}`,
+    ...items,
+  ];
+}
+
 function QuoteCard({ r, job }: { r: QuoteRecord; job: Job }) {
   const x = r.result;
   const text = [
     `Orçamento — ${job.customer || "cliente"}`,
     `Peça: ${job.image_name} (variação ${r.variant + 1})`,
-    `Material: ${r.inputs.material} · Quantidade: ${r.inputs.quantity}`,
+    `Quantidade: ${r.inputs.quantity} ${r.inputs.quantity === 1 ? "unidade" : "unidades"}`,
+    `Material: ${materialNames(r.inputs.material)}`,
+    ...materialLines(r),
     ...(r.inputs.mode === "multicolor" ? ["Impressão multicolorida (troca automática de filamento)"] : []),
     ...(r.inputs.mode === "parts" ? [`Peças impressas separadamente por cor e coladas (${r.slice.parts?.length ?? 0} peças)`] : []),
     ...(r.inputs.mode === "cuts" ? [`Modelo dividido em ${r.slice.parts?.length ?? 0} peças com encaixe, impressas separadamente e montadas`] : []),
