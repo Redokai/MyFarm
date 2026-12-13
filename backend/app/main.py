@@ -120,6 +120,38 @@ async def create_draft(
     return job
 
 
+# Parâmetros de geração que o usuário pode mudar: nome -> (tipo, mínimo, máximo, rótulo)
+GEN_LIMITS = {
+    "steps": (int, 1, 100, "Steps"),
+    "guidance_scale": (float, 0, 20, "Guidance"),
+    "octree_resolution": (int, 64, 512, "Octree res."),
+    "num_variations": (int, 1, 6, "Variações"),
+    "seed": (int, 0, 2**32 - 1, "Seed"),
+    "height_mm": (float, 1, 2000, "Altura final (mm)"),
+    "flat_base_mm": (float, 0, 50, "Base plana (mm)"),
+}
+
+
+def _gen_params(body: dict) -> dict:
+    """Valida os parâmetros de geração enviados pela interface e ignora chaves desconhecidas."""
+    out: dict = {}
+    if "model" in body:
+        if body["model"] not in AI_MODELS:
+            raise HTTPException(400, "Modelo inválido")
+        out["model"] = body["model"]
+    for k, (typ, lo, hi, label) in GEN_LIMITS.items():
+        if k not in body:
+            continue
+        try:
+            v = typ(body[k])
+        except (TypeError, ValueError, OverflowError):
+            raise HTTPException(400, f"{label}: valor inválido")
+        if not lo <= v <= hi:
+            raise HTTPException(400, f"{label} deve ficar entre {lo} e {hi}")
+        out[k] = v
+    return out
+
+
 def _draft(s: Session, job_id: str) -> Job:
     job = _job(s, job_id)
     if job.status not in ("draft", "done", "error"):
@@ -201,15 +233,14 @@ def start_job(job_id: str, body: dict = Body(default={})):
         job = _job(s, job_id)
         if job.status != "draft":
             raise HTTPException(409, "Este pedido já foi iniciado")
-        params = {**job.params, **body}
-        if params.get("model", "2mini") not in AI_MODELS:
-            raise HTTPException(400, "Modelo inválido")
+        params = {**job.params, **_gen_params(body)}
+        use_views = bool(body.get("use_views", True))
         if job_id in _views_progress:
             raise HTTPException(409, "Aguarde a geração das vistas terminar")
-        pending = _pending_views(job) if params.get("use_views", True) else []
+        pending = _pending_views(job) if use_views else []
         if pending:
             raise HTTPException(409, f"Aceite ou rejeite as vistas geradas antes de gerar o 3D: {', '.join(pending)}")
-        views = list(_views_of(job_id)) if params.get("use_views", True) else []
+        views = list(_views_of(job_id)) if use_views else []
         if views:
             params["views"] = views
             if params.get("model") not in MV_MODELS:
@@ -217,7 +248,7 @@ def start_job(job_id: str, body: dict = Body(default={})):
         else:
             params.pop("views", None)
             if params.get("model") in MV_MODELS:
-                params["model"] = "2.0"
+                params["model"] = "2.0-turbo" if "turbo" in params["model"] else "2.0"
         job.params, job.status, job.progress, job.message = params, "queued", 0, "Na fila"
         s.add(job)
         s.commit()
@@ -518,13 +549,11 @@ def reprocess(job_id: str, index: int, body: dict = Body(...)):
         return job
 
 
-@app.post("/api/jobs/{job_id}/regenerate")
-def regenerate(job_id: str, body: dict = Body(default={})):
+def _clone_job(job_id: str, params: dict, **fields) -> Job:
+    """Novo pedido com a mesma foto, recorte e vistas. O pedido original não é alterado."""
     with Session(engine) as s:
         old = _job(s, job_id)
-        if old.kind != "ai":
-            raise HTTPException(400, "Só jobs de imagem podem ser regenerados")
-        job = Job(params={**old.params, **body}, customer=old.customer, notes=old.notes, image_name=old.image_name)
+        job = Job(params=params, customer=old.customer, notes=old.notes, image_name=old.image_name, **fields)
         s.add(job)
         s.commit()
         s.refresh(job)
@@ -532,8 +561,36 @@ def regenerate(job_id: str, body: dict = Body(default={})):
         src = job_dir(job_id) / n
         if src.exists():
             (job_dir(job.id) / n).write_bytes(src.read_bytes())
+    return job
+
+
+@app.post("/api/jobs/{job_id}/regenerate")
+def regenerate(job_id: str, body: dict = Body(default={})):
+    with Session(engine) as s:
+        old = _job(s, job_id)
+        if old.kind != "ai":
+            raise HTTPException(400, "Só jobs de imagem podem ser regenerados")
+        params = {**old.params, **_gen_params(body)}
+    job = _clone_job(job_id, params)
     enqueue(job.id)
     return job
+
+
+@app.post("/api/jobs/{job_id}/revise")
+def revise(job_id: str):
+    """Abre um rascunho a partir de um pedido já gerado, para revisar vistas e parâmetros antes de gerar de novo."""
+    with Session(engine) as s:
+        old = _job(s, job_id)
+        if old.kind != "ai":
+            raise HTTPException(400, "Só pedidos criados a partir de imagem podem ser revisados")
+        if old.status not in ("done", "error"):
+            raise HTTPException(409, "Só pedidos concluídos ou com erro podem ser revisados")
+        params = dict(old.params)
+    # size_mm é o redimensionamento X/Y/Z do modelo antigo: deformaria o novo. A altura continua valendo.
+    for k in ("size_mm", "views"):
+        params.pop(k, None)
+    params["revised_from"] = job_id
+    return _clone_job(job_id, params, status="draft", message="Revise as vistas e os parâmetros")
 
 
 # ------------------------------------------------------------------ orçamento

@@ -56,7 +56,7 @@ function App() {
       <main>
         {!route && <NewJob onCreated={(j) => { refresh(); window.location.hash = j.id; }} />}
         {route === "settings" && <SettingsView />}
-        {route && route !== "settings" && <JobView id={route} onChanged={refresh} />}
+        {route && route !== "settings" && <JobView key={route} id={route} onChanged={refresh} />}
       </main>
     </div>
   );

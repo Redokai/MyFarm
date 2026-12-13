@@ -118,6 +118,7 @@ export const api = {
   deleteJob: (id: string) => req(`/api/jobs/${id}`, { method: "DELETE" }),
   reprocess: (id: string, i: number, body: object) => req<Job>(`/api/jobs/${id}/variants/${i}/reprocess`, json("POST", body)),
   cancelJob: (id: string) => req<{ ok: boolean }>(`/api/jobs/${id}/cancel`, { method: "POST" }),
+  revise: (id: string) => req<Job>(`/api/jobs/${id}/revise`, { method: "POST" }),
   regenerate: (id: string, body: object) => req<Job>(`/api/jobs/${id}/regenerate`, json("POST", body)),
   regions: (id: string, i: number, body: object) => req<Variant>(`/api/jobs/${id}/variants/${i}/regions`, json("POST", body)),
   saveColors: (id: string, i: number, palette: PaletteEntry[], region_slots: number[]) =>

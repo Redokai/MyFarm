@@ -24,6 +24,10 @@ A foto de frente esconde a profundidade: um cone apontando para a câmera e um s
 
   Na primeira execução, ele baixa o SDXL base (~7 GB), o VAE fp16-fix e o adaptador. O pacote é usado direto do clone (sem `pip install`); as funções de câmera que dependem de `nvdiffrast`/`triton` foram portadas em `backend/app/ai/views.py`.
 
+## Revisar um pedido e gerar de novo
+
+Em um pedido concluído (ou com erro), **Revisar vistas e parâmetros** abre um rascunho com a mesma foto, recorte, vistas e parâmetros. Nele dá para refazer, trocar ou baixar e editar cada vista, e mudar modelo, octree, steps, guidance, variações, seed, altura e base antes de gerar. O pedido original não é alterado.
+
 ## Multicolor (até 4 cores)
 
 Aba **Cores** de cada variação:

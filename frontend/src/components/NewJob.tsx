@@ -1,12 +1,6 @@
 import { useState } from "react";
 import { api, Job } from "../api";
-
-const MODELS = [
-  { key: "2mini", label: "Hunyuan3D 2mini (rápido, ~6 GB)" },
-  { key: "2mini-turbo", label: "Hunyuan3D 2mini Turbo (mais rápido)" },
-  { key: "2.0", label: "Hunyuan3D 2.0 (mais detalhe, ~10 GB)" },
-  { key: "2.0-turbo", label: "Hunyuan3D 2.0 Turbo" },
-];
+import GenParams, { DEFAULT_GEN, genInvalid } from "./GenParams";
 
 export default function NewJob({ onCreated }: { onCreated: (j: Job) => void }) {
   const [mode, setMode] = useState<"image" | "stl">("image");
@@ -14,10 +8,7 @@ export default function NewJob({ onCreated }: { onCreated: (j: Job) => void }) {
   const [preview, setPreview] = useState<string>("");
   const [customer, setCustomer] = useState("");
   const [notes, setNotes] = useState("");
-  const [p, setP] = useState({
-    model: "2mini", height_mm: 80, steps: 30, guidance_scale: 5, octree_resolution: 380,
-    seed: 1234, num_variations: 2, flat_base_mm: 0, remove_background: true, multiview: false,
-  });
+  const [p, setP] = useState({ ...DEFAULT_GEN, remove_background: true, multiview: false });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const set = (k: string, v: any) => setP((o) => ({ ...o, [k]: v }));
@@ -29,6 +20,7 @@ export default function NewJob({ onCreated }: { onCreated: (j: Job) => void }) {
 
   const submit = async () => {
     if (!file) return;
+    if (mode === "image" && genInvalid(p)) { setErr("Há um parâmetro da geração em branco."); return; }
     setBusy(true);
     setErr("");
     try {
@@ -71,27 +63,16 @@ export default function NewJob({ onCreated }: { onCreated: (j: Job) => void }) {
       {mode === "image" && (
         <>
           <label>Observações<textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
-          <label>Modelo de IA
-            <select value={p.model} onChange={(e) => set("model", e.target.value)}>
-              {MODELS.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
-            </select>
-          </label>
           <label className="row check">
             <input type="checkbox" checked={p.multiview} onChange={(e) => set("multiview", e.target.checked)} />
             <span><strong>Multivista</strong> — gerar também vistas de lado e de costas por IA, que você aprova antes do 3D.
               Mais fiel em profundidade (ex.: sutiã cônico, nariz, laços); +~4 min. O 3D passa a usar o modelo 2mv.</span>
           </label>
           <details>
-            <summary>Parâmetros avançados (mesmos do ComfyUI)</summary>
-            <div className="grid3">
-              <label>Variações{num("num_variations")}</label>
-              <label>Seed{num("seed")}</label>
-              <label>Steps{num("steps")}</label>
-              <label>Guidance{num("guidance_scale", 0.5)}</label>
-              <label>Octree res.{num("octree_resolution", 16)}</label>
-              <label>Base plana (mm){num("flat_base_mm", 0.5)}</label>
-            </div>
-            <label className="row"><input type="checkbox" checked={p.remove_background} onChange={(e) => set("remove_background", e.target.checked)} /> Remover fundo automaticamente</label>
+            <summary>Parâmetros da geração 3D (modelo, detalhe, seed…)</summary>
+            <GenParams p={p} showHeight={false} onChange={(g) => setP((o) => ({ ...o, ...g }))} extra={
+              <label className="row"><input type="checkbox" checked={p.remove_background} onChange={(e) => set("remove_background", e.target.checked)} /> Remover fundo automaticamente</label>
+            } />
           </details>
         </>
       )}

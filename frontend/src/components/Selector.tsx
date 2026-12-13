@@ -5,8 +5,9 @@ import { pendingViews } from "../api";
 type Pt = [number, number, number];
 type Tool = "add" | "remove" | "box";
 
-export default function Selector({ job, onStarted, blocked = "", onSelection }: {
+export default function Selector({ job, onStarted, blocked = "", onSelection, startParams }: {
   job: Job; onStarted: () => void; blocked?: string; onSelection?: (has: boolean) => void;
+  startParams?: object;
 }) {
   const initial: Selection | null = job.params.selection ?? null;
   const [sel, setSel] = useState<Selection | null>(initial);
@@ -113,7 +114,7 @@ export default function Selector({ job, onStarted, blocked = "", onSelection }: 
   };
   const clear = () => apply([], null);
 
-  const start = () => run("Iniciando", async () => { await api.start(job.id); onStarted(); });
+  const start = () => run("Iniciando", async () => { await api.start(job.id, startParams); onStarted(); });
 
   let dragRect = null;
   if (drag && imgRef.current) {
@@ -178,6 +179,10 @@ export default function Selector({ job, onStarted, blocked = "", onSelection }: 
             ) : (
               <>
                 <button className="primary" disabled={!!busy || !!blocked || pendingViews(job).length > 0} onClick={start}>Gerar modelo 3D</button>
+                <button className="linkish" onClick={() => {
+                  const d = document.getElementById("gen-params") as HTMLDetailsElement | null;
+                  if (d) { d.open = true; d.scrollIntoView({ behavior: "smooth", block: "start" }); }
+                }}>Mudar parâmetros da geração ↓</button>
                 {nViews === 0 && <button className="linkish" onClick={toViews}>＋ Vistas de lado/costas (multivista) ↓</button>}
               </>
             );

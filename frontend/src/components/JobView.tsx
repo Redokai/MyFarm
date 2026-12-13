@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { api, brl, hms, Job, Material, QuoteRecord } from "../api";
+import { api, brl, hms, Job, Material, pendingViews, QuoteRecord } from "../api";
 import ColorPanel from "./ColorPanel";
 import ModelViewer from "./ModelViewer";
 import SizeEditor from "./SizeEditor";
 import Selector from "./Selector";
+import GenParams, { effectiveModel, genFromJob, genInvalid, GenParamsState, modelLabel } from "./GenParams";
 import ViewsPanel from "./ViewsPanel";
 
 export default function JobView({ id, onChanged }: { id: string; onChanged: () => void }) {
@@ -13,6 +14,7 @@ export default function JobView({ id, onChanged }: { id: string; onChanged: () =
   const [materials, setMaterials] = useState<Material[]>([]);
   const [q, setQ] = useState({ material_id: 0, quantity: 1, infill_pct: 15, supports: true, use_slicer: true, mode: "single" });
   const [tab, setTab] = useState<"model" | "colors">("model");
+  const [gen, setGen] = useState<GenParamsState | null>(null);  // edição do rascunho; null = valores do pedido
   const [viewsBusy, setViewsBusy] = useState(false);
   const [hasCut, setHasCut] = useState<boolean | null>(null);
   const [busy, setBusy] = useState("");
@@ -47,6 +49,11 @@ export default function JobView({ id, onChanged }: { id: string; onChanged: () =
   }, [id, pollKey]);
 
   if (!job) return <div className="panel">Carregando…</div>;
+  const genP = gen ?? genFromJob(job.params);
+  const hasViews = Object.keys(job.views ?? {}).length > 0;
+  const startParams = { ...genP, model: effectiveModel(genP.model, hasViews) };
+  const blocked = viewsBusy ? "Aguarde a geração das vistas terminar." : genInvalid(genP) ? "Há um parâmetro da geração em branco." : "";
+  const onStarted = () => { setGen(null); setPollKey((k) => k + 1); onChanged(); };
 
   const v = job.variants[sel];
   const mcOk = !!v?.color && v.color.used_slots.length > 1;
@@ -66,6 +73,9 @@ export default function JobView({ id, onChanged }: { id: string; onChanged: () =
           <h2>{job.customer || "Sem cliente"} <small>#{job.id}</small></h2>
           <span className={`badge ${job.status}`}>{job.status}</span>
         </div>
+        {job.params.revised_from && (
+          <p className="muted">Revisão do pedido <a href={`#${job.params.revised_from}`}>#{job.params.revised_from}</a>, que continua salvo.</p>
+        )}
         {job.notes && <p className="muted">{job.notes}</p>}
 
         {(job.status === "queued" || job.status === "running") && (
@@ -82,13 +92,43 @@ export default function JobView({ id, onChanged }: { id: string; onChanged: () =
           </div>
         )}
         {job.status === "error" && <pre className="error">{job.error}</pre>}
-        {job.status === "draft" && <Selector job={job} onSelection={setHasCut} blocked={viewsBusy ? "Aguarde a geração das vistas terminar." : ""} onStarted={() => { setPollKey((k) => k + 1); onChanged(); }} />}
+        {job.status === "draft" && <Selector job={job} onSelection={setHasCut} startParams={startParams}
+          blocked={blocked} onStarted={onStarted} />}
         {job.status === "draft" && <ViewsPanel job={job} hasCutout={hasCut ?? !!job.params.selection} onChange={load} onGenerating={setViewsBusy} />}
+        {job.status === "draft" && (
+          <details id="gen-params" className="gen-box" open={!!job.params.revised_from}>
+            <summary>Parâmetros da geração 3D</summary>
+            <GenParams p={genP} hasViews={hasViews} onChange={setGen} />
+            <div className="row">
+              <button className="primary" disabled={!!busy || !!blocked || pendingViews(job).length > 0}
+                onClick={() => run("Iniciando", async () => { await api.start(job.id, startParams); onStarted(); })}>Gerar modelo 3D com estes parâmetros</button>
+              {blocked && <small className="warn">{blocked}</small>}
+              {pendingViews(job).length > 0 && <small className="warn">Aceite ou rejeite as vistas geradas (acima) antes de gerar.</small>}
+            </div>
+          </details>
+        )}
 
         {job.kind === "ai" && job.status !== "draft" && (
           <div className="thumbs">
             <figure><img src={api.fileUrl(job.id, "input.png")} alt="" /><figcaption>Original</figcaption></figure>
             {job.status === "done" && <figure><img src={api.fileUrl(job.id, "input_nobg.png")} alt="" /><figcaption>{job.params.selection ? "Objeto selecionado" : "Sem fundo"}</figcaption></figure>}
+          </div>
+        )}
+
+        {job.kind === "ai" && (job.status === "done" || job.status === "error") && (
+          <div className="revise">
+            <div className="grow">
+              <strong>Quer melhorar o resultado?</strong>
+              <small className="muted">
+                Abre uma cópia para revisar as vistas e os parâmetros e gerar de novo. Este pedido continua salvo.<br />
+                Usado aqui: {modelLabel(genP.model)} · {genP.steps} steps · guidance {genP.guidance_scale} · octree {genP.octree_resolution}
+                {job.params.views?.length ? ` · ${job.params.views.length} vista(s) extra(s)` : " · só a foto da frente"}
+              </small>
+            </div>
+            <button className="primary" disabled={!!busy} onClick={() => run("Abrindo revisão", async () => {
+              const n = await api.revise(job.id);
+              window.location.hash = n.id;
+            })}>Revisar vistas e parâmetros</button>
           </div>
         )}
 

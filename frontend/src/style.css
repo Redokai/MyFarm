@@ -133,3 +133,7 @@ button.linkish { background: none; border: none; color: var(--accent); padding: 
 button.linkish:hover { text-decoration: underline; }
 label.check { align-items: flex-start; gap: 8px; flex-wrap: nowrap; }
 label.check span { font-weight: normal; }
+.revise { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; border: 1px solid #f1d9bd; background: #fdf6ee; border-radius: 8px; padding: 12px; margin: 12px 0; }
+.revise .grow { flex: 1; min-width: 240px; display: flex; flex-direction: column; gap: 4px; }
+.gen-box { margin-top: 16px; scroll-margin-top: 16px; }
+.gen-params small { display: block; font-weight: normal; }

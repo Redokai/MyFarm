@@ -15,10 +15,16 @@ export default function ViewsPanel({ job, hasCutout, onChange, onGenerating }: {
 }) {
   const views = job.views ?? {};
   const [aiOk, setAiOk] = useState<boolean | null>(null);
-  const [want, setWant] = useState<ViewName[]>(["left", "back"]);
-  const [prompt, setPrompt] = useState(DEFAULT_PROMPT);
-  const [neg, setNeg] = useState(DEFAULT_NEG);
-  const [seed, setSeed] = useState(42);
+  const meta = (job.params.views_meta ?? {}) as Partial<Record<ViewName, ViewMeta>>;
+  // retoma o último prompt usado, para corrigir em vez de reescrever
+  const last = Object.values(meta).find((m) => m?.source === "ai" && m.prompt);
+  const [want, setWant] = useState<ViewName[]>(() => {
+    const ai = (Object.keys(views) as ViewName[]).filter((k) => meta[k]?.source === "ai");
+    return Object.keys(views).length ? ai : ["left", "back"];
+  });
+  const [prompt, setPrompt] = useState(last?.prompt ?? DEFAULT_PROMPT);
+  const [neg, setNeg] = useState(last?.negative_prompt ?? DEFAULT_NEG);
+  const [seed, setSeed] = useState(last?.seed ?? 42);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
 
@@ -57,7 +63,6 @@ export default function ViewsPanel({ job, hasCutout, onChange, onGenerating }: {
   const generating = prog.running;
   useEffect(() => { onGenerating?.(generating); }, [generating]);
   const n = Object.keys(views).length;
-  const meta = (job.params.views_meta ?? {}) as Partial<Record<ViewName, ViewMeta>>;
   const pending = pendingViews(job);
   const reject = (name: ViewName) => run("Rejeitando", async () => {
     await api.deleteView(job.id, name);
@@ -104,6 +109,7 @@ export default function ViewsPanel({ job, hasCutout, onChange, onGenerating }: {
                   e.target.value = "";
                 }} />
               </label>
+              {views[v.name] && <a className="button small" href={api.fileUrl(job.id, `view_${v.name}.png`)} download title="Edite em um programa de imagem e devolva com “Enviar foto”">Baixar</a>}
               {views[v.name] && meta[v.name]?.status !== "pending" &&
                 <button className="small" disabled={!!busy} onClick={() => run("Removendo", () => api.deleteView(job.id, v.name))}>Remover</button>}
               {aiOk && <label className="row small"><input type="checkbox" checked={want.includes(v.name)}
@@ -129,7 +135,7 @@ export default function ViewsPanel({ job, hasCutout, onChange, onGenerating }: {
         <p className="warn">Geração de vistas por IA indisponível (MV-Adapter não instalado). Fotos enviadas funcionam normalmente.</p>
       )}
       {aiOk && (
-        <details open={n === 0 || pending.length > 0 || want.some((w) => !views[w])}>
+        <details open={n === 0 || !!job.params.revised_from || pending.length > 0 || want.some((w) => !views[w])}>
           <summary>Gerar vistas por IA (MV-Adapter)</summary>
           <label>Prompt — descreva o que a frente não mostra
             <textarea rows={2} value={prompt} onChange={(e) => setPrompt(e.target.value)}
@@ -142,6 +148,7 @@ export default function ViewsPanel({ job, hasCutout, onChange, onGenerating }: {
             <label>Seed<input type="number" value={seed} onChange={(e) => setSeed(Number(e.target.value))} /></label>
             <button className="primary" disabled={!!busy || generating || !hasCutout || !want.length} onClick={() => generate()}>Gerar vistas</button>
             <button disabled={!!busy || generating || !hasCutout || !want.length} onClick={() => { const s = Math.floor(Math.random() * 1e6); setSeed(s); generate(s); }}>Outra tentativa</button>
+            {hasCutout && !want.length && <span className="muted">Marque “gerar” em pelo menos uma vista.</span>}
             {!hasCutout && <span className="muted">Selecione o objeto primeiro.</span>}
           </div>
           <small className="muted">
