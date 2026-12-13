@@ -126,3 +126,10 @@ table.parts td { padding: 4px 6px 4px 0; border-bottom: 1px solid #f0ede7; }
 .views-loader .grow { flex: 1; display: flex; flex-direction: column; gap: 4px; }
 .views-loader .bar { height: 6px; background: #f1e4d4; border-radius: 4px; overflow: hidden; }
 .views-loader .bar i { display: block; height: 100%; background: var(--accent); transition: width .8s ease; }
+button.danger { background: var(--err); color: #fff; border-color: var(--err); }
+button.danger:disabled { opacity: .6; }
+.cancel-row { margin-top: 6px; }
+button.linkish { background: none; border: none; color: var(--accent); padding: 4px 0; text-align: left; cursor: pointer; }
+button.linkish:hover { text-decoration: underline; }
+label.check { align-items: flex-start; gap: 8px; flex-wrap: nowrap; }
+label.check span { font-weight: normal; }

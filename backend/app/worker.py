@@ -21,6 +21,16 @@ from .models import Job, engine
 
 _q: "queue.Queue[str]" = queue.Queue()
 _thread: threading.Thread | None = None
+_cancel: set[str] = set()
+
+
+class JobCancelled(Exception):
+    pass
+
+
+def request_cancel(job_id: str) -> None:
+    """Pede para parar o job; a geração para no próximo passo da IA (poucos segundos)."""
+    _cancel.add(job_id)
 
 
 def job_dir(job_id: str) -> Path:
@@ -68,12 +78,14 @@ def process_job(job_id: str) -> None:
     d = job_dir(job_id)
     _update(job_id, status="running", progress=0.01, message="Iniciando")
 
-    last = [0.0]
+    last = [0.0, 0.0]  # progresso e hora da última gravação
 
     def progress(p: float, msg: str):
-        # limita gravações no banco
-        if p - last[0] >= 0.02 or p >= 1:
-            last[0] = p
+        if job_id in _cancel:
+            raise JobCancelled()
+        # limita gravações no banco (a cada +2% ou 1 s)
+        if p - last[0] >= 0.02 or p >= 1 or time.time() - last[1] >= 1:
+            last[0], last[1] = p, time.time()
             _update(job_id, progress=round(min(p, 0.97), 3), message=msg)
 
     gp = GenParams(
@@ -97,6 +109,8 @@ def process_job(job_id: str) -> None:
         if f.exists():
             views[name] = Image.open(f)
     res = get_generator().generate(img, gp, progress, views=views or None)
+    if job_id in _cancel:
+        raise JobCancelled()
     res.image_rgba.save(d / "input_nobg.png")
 
     _update(job_id, progress=0.97, message="Limpando malha e gerando STL")
@@ -117,11 +131,20 @@ def _loop() -> None:
         job_id = _q.get()
         t0 = time.time()
         try:
+            if job_id in _cancel:
+                raise JobCancelled()
             process_job(job_id)
+        except JobCancelled:
+            # volta a rascunho (mantém seleção e vistas) e libera a VRAM
+            _update(job_id, status="draft", progress=0, message="Cancelado", error="")
+            gen = get_generator()
+            with gen._lock:
+                gen.unload()
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
             _update(job_id, status="error", error=f"{type(e).__name__}: {e}", message="Falhou")
         finally:
+            _cancel.discard(job_id)
             print(f"[worker] job {job_id} em {time.time() - t0:.1f}s")
             _q.task_done()
 

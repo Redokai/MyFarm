@@ -49,7 +49,7 @@ export type Job = {
   views?: Partial<Record<ViewName, number>>;
 };
 export type ViewName = "left" | "back" | "right";
-export type ViewsProgress = { running: boolean; stage?: "queue" | "load" | "encode" | "denoise" | "decode"; step?: number; total?: number; elapsed?: number; views?: ViewName[] };
+export type ViewsProgress = { running: boolean; stage?: "queue" | "load" | "encode" | "denoise" | "decode"; step?: number; total?: number; elapsed?: number; views?: ViewName[]; cancelling?: boolean };
 export type ViewMeta = { source: "ai" | "photo"; status: "pending" | "accepted"; prompt?: string; negative_prompt?: string; seed?: number };
 export const pendingViews = (job: Job): ViewName[] =>
   (Object.keys(job.views ?? {}) as ViewName[]).filter((n) => (job.params.views_meta?.[n] as ViewMeta | undefined)?.status === "pending");
@@ -102,6 +102,7 @@ export const api = {
     return req<Partial<Record<ViewName, number>>>(`/api/jobs/${id}/views/${name}`, { method: "POST", body: f });
   },
   viewsProgress: (id: string) => req<ViewsProgress>(`/api/jobs/${id}/views-progress`),
+  cancelViews: (id: string) => req<{ ok: boolean; running: boolean }>(`/api/jobs/${id}/views-cancel`, { method: "POST" }),
   acceptView: (id: string, name: ViewName) => req<Partial<Record<ViewName, number>>>(`/api/jobs/${id}/views/${name}/accept`, { method: "POST" }),
   deleteView: (id: string, name: ViewName) => req<Partial<Record<ViewName, number>>>(`/api/jobs/${id}/views/${name}`, { method: "DELETE" }),
   generateViews: (id: string, body: { views: ViewName[]; prompt: string; negative_prompt: string; seed: number }) =>
@@ -116,6 +117,7 @@ export const api = {
   },
   deleteJob: (id: string) => req(`/api/jobs/${id}`, { method: "DELETE" }),
   reprocess: (id: string, i: number, body: object) => req<Job>(`/api/jobs/${id}/variants/${i}/reprocess`, json("POST", body)),
+  cancelJob: (id: string) => req<{ ok: boolean }>(`/api/jobs/${id}/cancel`, { method: "POST" }),
   regenerate: (id: string, body: object) => req<Job>(`/api/jobs/${id}/regenerate`, json("POST", body)),
   regions: (id: string, i: number, body: object) => req<Variant>(`/api/jobs/${id}/variants/${i}/regions`, json("POST", body)),
   saveColors: (id: string, i: number, palette: PaletteEntry[], region_slots: number[]) =>

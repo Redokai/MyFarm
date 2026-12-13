@@ -66,7 +66,7 @@ export default function ViewsPanel({ job, hasCutout, onChange, onGenerating }: {
   const acceptAll = () => run("Aceitando", async () => { for (const v of pending) await api.acceptView(job.id, v); });
 
   return (
-    <div className="views">
+    <div className="views" id="views">
       <h4>Vistas extras {n > 0 ? `· ${n} — a geração usará o modelo multivista (2mv)` : "(opcional)"}</h4>
       <p className="muted">
         A foto de frente esconde a profundidade (ex.: um cone apontando para a câmera). Uma vista de lado ou de costas
@@ -112,7 +112,10 @@ export default function ViewsPanel({ job, hasCutout, onChange, onGenerating }: {
           </div>
         ))}
       </div>
-      {generating && <ViewsLoader p={prog} />}
+      {generating && <ViewsLoader p={prog} onCancel={async () => {
+        setProg((o) => ({ ...o, cancelling: true }));
+        await api.cancelViews(job.id).catch((e) => setErr(e.message));
+      }} />}
       {!generating && pending.length > 0 && (
         <div className="row approval">
           <span className="warn">
@@ -161,7 +164,7 @@ const STAGES: Record<string, string> = {
   decode: "Finalizando as imagens",
 };
 
-function ViewsLoader({ p }: { p: ViewsProgress }) {
+function ViewsLoader({ p, onCancel }: { p: ViewsProgress; onCancel: () => void }) {
   const total = p.total || 40;
   const step = p.step || 0;
   // carregar o modelo pesa ~20% do tempo; os passos de difusão, o resto
@@ -173,7 +176,7 @@ function ViewsLoader({ p }: { p: ViewsProgress }) {
     <div className="views-loader" role="status" aria-live="polite">
       <span className="spinner" />
       <div className="grow">
-        <strong>{STAGES[p.stage || "queue"]}</strong>
+        <strong>{p.cancelling ? "Cancelando…" : STAGES[p.stage || "queue"]}</strong>
         <div className="bar"><i style={{ width: `${pct}%` }} /></div>
         <small className="muted">
           {p.stage === "denoise" || p.stage === "decode" ? `Passo ${step}/${total} · ` : ""}
@@ -181,6 +184,7 @@ function ViewsLoader({ p }: { p: ViewsProgress }) {
           {p.views?.length ? ` · ${p.views.length} vista(s)` : ""}
         </small>
       </div>
+      <button className="small" disabled={p.cancelling} onClick={onCancel}>{p.cancelling ? "Cancelando…" : "Cancelar"}</button>
     </div>
   );
 }

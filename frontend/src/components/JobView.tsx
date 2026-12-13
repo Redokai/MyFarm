@@ -73,6 +73,13 @@ export default function JobView({ id, onChanged }: { id: string; onChanged: () =
             <span>{job.message} — {Math.round(job.progress * 100)}%</span>
           </div>
         )}
+        {(job.status === "queued" || job.status === "running") && (
+          <div className="row cancel-row">
+            <button className="danger" disabled={job.message === "Cancelando…"} onClick={async () => {
+              try { await api.cancelJob(job.id); await load(); } catch (e: any) { setErr(e.message); }
+            }}>{job.message === "Cancelando…" ? "Cancelando…" : "Cancelar geração"}</button>
+          </div>
+        )}
         {job.status === "error" && <pre className="error">{job.error}</pre>}
         {job.status === "draft" && <Selector job={job} blocked={viewsBusy ? "Aguarde a geração das vistas terminar." : ""} onStarted={() => { setPollKey((k) => k + 1); onChanged(); }} />}
         {job.status === "draft" && <ViewsPanel job={job} hasCutout={!!job.params.selection} onChange={load} onGenerating={setViewsBusy} />}

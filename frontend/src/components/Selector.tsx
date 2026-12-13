@@ -163,7 +163,22 @@ export default function Selector({ job, onStarted, blocked = "" }: { job: Job; o
           ) : (
             <p className="muted">Sem seleção: a foto inteira será usada com remoção de fundo automática.</p>
           )}
-          <button className="primary" disabled={!!busy || !!blocked || pendingViews(job).length > 0} onClick={start}>Gerar modelo 3D</button>
+          {(() => {
+            const nViews = Object.keys(job.views ?? {}).length;
+            const wantsMv = !!job.params.multiview && nViews === 0;
+            const toViews = () => document.getElementById("views")?.scrollIntoView({ behavior: "smooth", block: "start" });
+            return wantsMv ? (
+              <>
+                <button className="primary" onClick={toViews}>Gerar vistas (multivista) ↓</button>
+                <button disabled={!!busy || !!blocked} onClick={start}>Gerar 3D só com a frente</button>
+              </>
+            ) : (
+              <>
+                <button className="primary" disabled={!!busy || !!blocked || pendingViews(job).length > 0} onClick={start}>Gerar modelo 3D</button>
+                {nViews === 0 && <button className="linkish" onClick={toViews}>＋ Vistas de lado/costas (multivista) ↓</button>}
+              </>
+            );
+          })()}
           {blocked && <small className="warn">{blocked}</small>}
           {pendingViews(job).length > 0 && <small className="warn">Aceite ou rejeite as vistas geradas (abaixo) antes de gerar.</small>}
           {Object.keys(job.views ?? {}).length > 0 && (

@@ -342,6 +342,11 @@ def accept_view(job_id: str, name: str):
 
 
 _views_progress: dict[str, dict] = {}
+_views_cancel: set[str] = set()
+
+
+class ViewsCancelled(Exception):
+    pass
 
 
 @app.get("/api/jobs/{job_id}/views-progress")
@@ -352,7 +357,17 @@ def views_progress(job_id: str):
     p = _views_progress.get(job_id)
     if not p:
         return {"running": False}
-    return {**{k: v for k, v in p.items() if k != "t0"}, "elapsed": round(_t.time() - p["t0"], 1)}
+    return {**{k: v for k, v in p.items() if k != "t0"}, "elapsed": round(_t.time() - p["t0"], 1),
+            "cancelling": job_id in _views_cancel}
+
+
+@app.post("/api/jobs/{job_id}/views-cancel")
+def views_cancel(job_id: str):
+    """Pede o cancelamento da geração de vistas; ela para no próximo passo de difusão (poucos segundos)."""
+    if job_id not in _views_progress:
+        return {"ok": True, "running": False}
+    _views_cancel.add(job_id)
+    return {"ok": True, "running": True}
 
 
 @app.post("/api/jobs/{job_id}/generate-views")
@@ -387,20 +402,31 @@ def generate_views(job_id: str, body: dict = Body(default={})):
     t0 = _t.time()
 
     def progress(stage: str, step: int, total: int) -> None:
+        if job_id in _views_cancel:
+            raise ViewsCancelled()
         _views_progress[job_id] = {"running": True, "stage": stage, "step": step, "total": total, "t0": t0, "views": names}
 
     if job_id in _views_progress:
         raise HTTPException(409, "Já há uma geração de vistas em andamento para este pedido")
     _views_progress[job_id] = {"running": True, "stage": "queue", "step": 0, "total": vp.steps, "t0": t0, "views": names}
+    _views_cancel.discard(job_id)
     try:
         return _generate_views_locked(job_id, d, front, names, vp, V, gen, progress)
+    except ViewsCancelled:
+        return {"cancelled": True, "views": _views_of(job_id)}
     finally:
         _views_progress.pop(job_id, None)
+        _views_cancel.discard(job_id)
 
 
 def _generate_views_locked(job_id, d, front, names, vp, V, gen, progress):
     vg = V.get_view_generator()
-    with gen._lock:  # a GPU é uma só: tira o Hunyuan e o segmentador da memória enquanto gera as vistas
+    # a GPU é uma só: espera o job 3D em curso (dá para cancelar na espera) e depois tira o Hunyuan
+    # e o segmentador da memória enquanto gera as vistas
+    while not gen._lock.acquire(timeout=1):
+        progress("queue", 0, vp.steps)
+    try:
+        progress("load", 0, vp.steps)
         gen.unload()
         from .ai.segment import get_segmenter
 
@@ -409,12 +435,30 @@ def _generate_views_locked(job_id, d, front, names, vp, V, gen, progress):
             out = vg.generate(Image.open(front), vp, progress)
         finally:
             vg.unload()
+    finally:
+        gen._lock.release()
     for n in names:
         out[n].save(d / f"view_{n}.png")
     out["grid"].save(d / "views_grid.png")
     info = {"source": "ai", "status": "pending", "prompt": vp.prompt, "negative_prompt": vp.negative_prompt, "seed": vp.seed}
     _set_view_meta(job_id, {n: dict(info) for n in names})
     return {"views": _views_of(job_id), "prompt": vp.prompt, "negative_prompt": vp.negative_prompt, "seed": vp.seed}
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+def cancel_job(job_id: str):
+    """Cancela a geração 3D (na fila ou rodando). O pedido volta a rascunho."""
+    from .worker import request_cancel
+
+    with Session(engine) as s:
+        job = _job(s, job_id)
+        if job.status not in ("queued", "running"):
+            raise HTTPException(409, "Este pedido não está gerando")
+        request_cancel(job_id)
+        job.message = "Cancelando…"
+        s.add(job)
+        s.commit()
+    return {"ok": True}
 
 
 @app.delete("/api/jobs/{job_id}")

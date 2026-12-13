@@ -16,7 +16,7 @@ export default function NewJob({ onCreated }: { onCreated: (j: Job) => void }) {
   const [notes, setNotes] = useState("");
   const [p, setP] = useState({
     model: "2mini", height_mm: 80, steps: 30, guidance_scale: 5, octree_resolution: 380,
-    seed: 1234, num_variations: 2, flat_base_mm: 0, remove_background: true,
+    seed: 1234, num_variations: 2, flat_base_mm: 0, remove_background: true, multiview: false,
   });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -75,6 +75,11 @@ export default function NewJob({ onCreated }: { onCreated: (j: Job) => void }) {
             <select value={p.model} onChange={(e) => set("model", e.target.value)}>
               {MODELS.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
             </select>
+          </label>
+          <label className="row check">
+            <input type="checkbox" checked={p.multiview} onChange={(e) => set("multiview", e.target.checked)} />
+            <span><strong>Multivista</strong> — gerar também vistas de lado e de costas por IA, que você aprova antes do 3D.
+              Mais fiel em profundidade (ex.: sutiã cônico, nariz, laços); +~4 min. O 3D passa a usar o modelo 2mv.</span>
           </label>
           <details>
             <summary>Parâmetros avançados (mesmos do ComfyUI)</summary>

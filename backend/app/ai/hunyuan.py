@@ -34,6 +34,43 @@ class GenResult:
     extra: dict = field(default_factory=dict)
 
 
+def weights_ready(repo: str, subfolder: str) -> bool:
+    import os
+    from pathlib import Path
+
+    target = Path(os.environ["HY3DGEN_MODELS"]) / repo / subfolder
+    return (target / "config.yaml").exists() and any(target.glob("*.safetensors"))
+
+
+def download_cancellable(items: list[tuple[str, str]], progress, label: str) -> None:
+    """Baixa os pesos numa thread e chama progress() a cada segundo.
+
+    progress pode levantar exceção (cancelamento): a espera para na hora e o download
+    continua em segundo plano, ficando pronto para a próxima vez.
+    """
+    import os
+    from pathlib import Path
+
+    err: list[BaseException] = []
+
+    def run():
+        try:
+            for repo, sub in items:
+                ensure_weights(repo, sub)
+        except BaseException as e:  # noqa: BLE001
+            err.append(e)
+
+    t = threading.Thread(target=run, daemon=True, name="hf-download")
+    t.start()
+    roots = {Path(os.environ["HY3DGEN_MODELS"]) / repo / ".cache" for repo, _ in items}
+    while t.is_alive():
+        t.join(1)
+        mb = sum(f.stat().st_size for r in roots if r.exists() for f in r.rglob("*.incomplete")) // 1_000_000
+        progress(0.02 + min(0.05, 0.05 * mb / 5000), f"Baixando {label} (só na primeira vez, ~5 GB): {mb} MB")
+    if err:
+        raise err[0]
+
+
 def ensure_weights(repo: str, subfolder: str) -> None:
     """Baixa os pesos arquivo a arquivo para HY3DGEN_MODELS/<repo>/<subfolder>.
 
@@ -48,7 +85,7 @@ def ensure_weights(repo: str, subfolder: str) -> None:
 
     base = Path(os.environ["HY3DGEN_MODELS"]) / repo
     target = base / subfolder
-    if (target / "config.yaml").exists() and any(target.glob("*.safetensors")):
+    if weights_ready(repo, subfolder):
         return
     hf_hub_download(repo, f"{subfolder}/config.yaml", local_dir=base)
     try:
@@ -132,9 +169,14 @@ class HunyuanGenerator:
         progress = progress or (lambda *_: None)
         with self._lock:
             t0 = time.perf_counter()
-            progress(0.02, f"Carregando modelo {p.model}")
+            repo, sub = AI_MODELS[p.model]
+            need = [(repo, sub)] + ([TURBO_VAE[repo]] if "turbo" in p.model else [])
+            missing = [x for x in need if not weights_ready(*x)]
+            if missing:
+                download_cancellable(missing, progress, f"modelo {p.model}")
+            progress(0.08 if missing else 0.02, f"Carregando modelo {p.model}")
             self._load(p.model)
-            progress(0.08, "Removendo fundo")
+            progress(0.10 if missing else 0.08, "Removendo fundo")
             rgba = self.preprocess(image, p.remove_background)
             cond: Image.Image | dict = rgba
             if p.model in MV_MODELS:
