@@ -119,6 +119,28 @@ def system_ancestor(kind: str, name: str) -> str:
     return cur
 
 
+def compatible(kind: str, name: str, machine: str) -> bool:
+    """O perfil de processo/filamento foi feito para esta impressora? (perfil sem lista serve para todas)"""
+    try:
+        printers = resolve(kind, name).get("compatible_printers") or []
+    except (KeyError, ValueError):
+        return False
+    return not printers or machine in printers or system_ancestor("machine", machine) in printers
+
+
+def profiles_for(machine: str) -> dict[str, list[str]]:
+    """Impressoras do usuário + processos e filamentos (do usuário e padrão do Orca) que servem em `machine`."""
+    mine, every = list_profiles(True), list_profiles(False)
+    if machine not in _index()["machine"]:
+        return mine
+    out = {"machine": mine["machine"]}
+    for kind in ("process", "filament"):
+        own = set(mine[kind])
+        # dos perfis de sistema, só os que citam a impressora: os genéricos sem lista são de outras marcas
+        out[kind] = [n for n in every[kind] if compatible(kind, n, machine) and (n in own or resolve(kind, n).get("compatible_printers"))]
+    return out
+
+
 def flatten(kind: str, name: str, machine: str | None = None) -> dict:
     d = resolve(kind, name)
     d.pop("inherits", None)

@@ -47,7 +47,7 @@ export type QuoteRecord = {
   id: number; job_id: string; created_at: string; variant: number;
   inputs: { material: string; quantity: number; mode?: string; [k: string]: unknown };
   slice: {
-    source: string; print_time_s: number; filament_g: number; gcode?: string; slicer_error?: string; mode?: string;
+    source: string; print_time_s: number; filament_g: number; gcode?: string; slicer_error?: string; profile_warning?: string; mode?: string;
     per_filament_g?: number[]; tool_changes?: number;
     parts?: { slot: number; hex: string; material: string; g: number; print_time_s: number; source: string; gcode: string | null }[];
   };
@@ -146,7 +146,7 @@ export const api = {
   quote: (id: string, body: object) => req<QuoteRecord>(`/api/jobs/${id}/quote`, json("POST", body)),
   settings: () => req<{ rates: Rates; slicer: SlicerCfg }>("/api/settings"),
   saveSettings: (body: object) => req<{ rates: Rates; slicer: SlicerCfg }>("/api/settings", json("PUT", body)),
-  profiles: (reload = false) => req<{ user_dir: string; machine: string[]; process: string[]; filament: string[] }>(`/api/orca/profiles?reload=${reload}`),
+  profiles: (reload = false, machine = "") => req<{ user_dir: string; machine: string[]; process: string[]; filament: string[] }>(`/api/orca/profiles?reload=${reload}&machine=${encodeURIComponent(machine)}`),
   materials: () => req<Material[]>("/api/materials"),
   saveMaterial: (m: Material) => req<Material>("/api/materials", json("POST", m)),
   deleteMaterial: (id: number) => req(`/api/materials/${id}`, { method: "DELETE" }),

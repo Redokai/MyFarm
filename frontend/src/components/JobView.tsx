@@ -311,6 +311,7 @@ function QuoteCard({ r, job }: { r: QuoteRecord; job: Job }) {
           </tbody>
         </table>
       )}
+      {r.slice.profile_warning && <p className="warn">{r.slice.profile_warning}</p>}
       {r.slice.slicer_error && <details><summary className="warn">OrcaSlicer falhou — usada estimativa</summary><pre>{r.slice.slicer_error}</pre></details>}
       <div className="row">
         <button onClick={() => navigator.clipboard.writeText(text)}>Copiar texto para o cliente</button>

@@ -753,6 +753,9 @@ def make_quote(job_id: str, body: dict = Body(...)):
     can_slice = bool(body.get("use_slicer", True) and slicer_cfg.get("machine") and slicer_cfg.get("process"))
     infill = float(slicer_cfg.get("infill_pct", 15)) / 100
     slice_info: dict = {"mode": mode}
+    if can_slice and not orca.compatible("process", slicer_cfg["process"], slicer_cfg["machine"]):
+        slice_info["profile_warning"] = (f"O processo \"{slicer_cfg['process']}\" não é da impressora \"{slicer_cfg['machine']}\": "
+                                         "tempo e preço podem sair muito errados. Troque o processo em Configurações e recalcule.")
     qty = int(body.get("quantity", 1))
 
     def slot_material(slot: int, palette: list) -> Material:
@@ -895,10 +898,10 @@ def write_settings(body: dict = Body(...)):
 
 
 @app.get("/api/orca/profiles")
-def orca_profiles(user_only: bool = True, reload: bool = False):
+def orca_profiles(user_only: bool = True, reload: bool = False, machine: str = ""):
     if reload:
         orca.reload_profiles()
-    return {"user_dir": str(orca.user_profile_dir() or ""), **orca.list_profiles(user_only)}
+    return {"user_dir": str(orca.user_profile_dir() or ""), **(orca.profiles_for(machine) if machine else orca.list_profiles(user_only))}
 
 
 @app.get("/api/materials")

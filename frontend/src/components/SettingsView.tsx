@@ -23,10 +23,17 @@ export default function SettingsView() {
   const [msg, setMsg] = useState("");
 
   const loadAll = async (reload = false) => {
-    const [s, p, m] = await Promise.all([api.settings(), api.profiles(reload), api.materials()]);
+    const [s, m] = await Promise.all([api.settings(), api.materials()]);
+    const p = await api.profiles(reload, s.slicer.machine);
     setRates(s.rates); setSlicer(s.slicer); setProfiles(p); setMaterials(m);
   };
   useEffect(() => { loadAll(); }, []);
+
+  const pickMachine = async (machine: string) => {
+    setSlicer((s) => ({ ...s, machine }));
+    setProfiles(await api.profiles(false, machine));
+  };
+  const badProcess = !!slicer.process && profiles.process.length > 0 && !profiles.process.includes(slicer.process);
 
   const save = async () => {
     await api.saveSettings({ rates, slicer });
@@ -45,7 +52,7 @@ export default function SettingsView() {
       <p className="muted">Perfis de usuário em: {profiles.user_dir || "não encontrados"} <button onClick={() => loadAll(true)}>Recarregar</button></p>
       <div className="grid2">
         <label>Impressora
-          <select value={slicer.machine} onChange={(e) => setSlicer({ ...slicer, machine: e.target.value })}>
+          <select value={slicer.machine} onChange={(e) => pickMachine(e.target.value)}>
             <option value="">—</option>
             {profiles.machine.map((n) => <option key={n}>{n}</option>)}
           </select>
@@ -53,8 +60,10 @@ export default function SettingsView() {
         <label>Processo (qualidade)
           <select value={slicer.process} onChange={(e) => setSlicer({ ...slicer, process: e.target.value })}>
             <option value="">—</option>
+            {badProcess && <option>{slicer.process}</option>}
             {profiles.process.map((n) => <option key={n}>{n}</option>)}
           </select>
+          {badProcess && <small className="warn">Este processo é de outra impressora: o tempo e o preço saem errados. Escolha outro da lista.</small>}
         </label>
         <label>Preenchimento padrão (%)<input type="number" value={slicer.infill_pct} onChange={(e) => setSlicer({ ...slicer, infill_pct: Number(e.target.value) })} /></label>
         <label className="row"><input type="checkbox" checked={slicer.supports} onChange={(e) => setSlicer({ ...slicer, supports: e.target.checked })} /> Suportes por padrão</label>
@@ -70,6 +79,7 @@ export default function SettingsView() {
               <td>
                 <select value={m.orca_filament} onChange={(e) => setMat(i, "orca_filament", e.target.value)}>
                   <option value="">— (usar estimativa)</option>
+                  {m.orca_filament && !profiles.filament.includes(m.orca_filament) && <option value={m.orca_filament}>{m.orca_filament} (outra impressora)</option>}
                   {profiles.filament.map((n) => <option key={n}>{n}</option>)}
                 </select>
               </td>

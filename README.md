@@ -81,7 +81,7 @@ cd frontend; npm install
 ```
 Produção local: `cd frontend; npm run build` — o backend passa a servir a UI em http://127.0.0.1:8000.
 
-Primeiro acesso: **Configurações** → escolha impressora e processo do Orca, associe cada material a um perfil de filamento e preencha custos/margem.
+Primeiro acesso: **Configurações** → escolha impressora e processo do Orca, associe cada material a um perfil de filamento e preencha custos/margem. As listas mostram os seus perfis e os padrão do Orca que servem na impressora escolhida; um processo de outra impressora distorce muito o tempo (ex.: 5h34 em vez de 2h10), por isso o app avisa.
 
 ## Testes
 ```powershell
