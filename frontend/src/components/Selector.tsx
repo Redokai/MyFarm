@@ -1,13 +1,16 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, Detection, Job, Selection } from "../api";
 import { pendingViews } from "../api";
 
 type Pt = [number, number, number];
 type Tool = "add" | "remove" | "box";
 
-export default function Selector({ job, onStarted, blocked = "" }: { job: Job; onStarted: () => void; blocked?: string }) {
+export default function Selector({ job, onStarted, blocked = "", onSelection }: {
+  job: Job; onStarted: () => void; blocked?: string; onSelection?: (has: boolean) => void;
+}) {
   const initial: Selection | null = job.params.selection ?? null;
   const [sel, setSel] = useState<Selection | null>(initial);
+  useEffect(() => { onSelection?.(!!sel); }, [sel]);  // o painel de vistas precisa do recorte atual
   const [points, setPoints] = useState<Pt[]>(initial?.points ?? []);
   const [box, setBox] = useState<number[] | null>(initial?.box ?? null);
   const [history, setHistory] = useState<{ points: Pt[]; box: number[] | null }[]>([]);
