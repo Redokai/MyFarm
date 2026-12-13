@@ -137,3 +137,10 @@ label.check span { font-weight: normal; }
 .revise .grow { flex: 1; min-width: 240px; display: flex; flex-direction: column; gap: 4px; }
 .gen-box { margin-top: 16px; scroll-margin-top: 16px; }
 .gen-params small { display: block; font-weight: normal; }
+.cut-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin: 10px 0; }
+.cut-grid fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-width: 0; }
+.cut-grid legend { font-weight: 600; padding: 0 6px; }
+.cut-grid input[type=range] { width: 100%; }
+.cut-grid label small { display: block; font-weight: normal; }
+.sections { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
+a.button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }

@@ -23,7 +23,21 @@ export type ColorState = {
   parts_zip?: string;
   parts_resolution?: number;
 };
-export type Variant = { index: number; seed: number | null; stl: string; stats: MeshStats; color?: ColorState };
+export type CutSpec = {
+  axis: "x" | "y" | "z"; pos: number; tilt_a: number; tilt_b: number; keep: number[];
+  connector: "none" | "cube" | "cone" | "trapezoid"; size_mm: number; depth_mm: number; count: number; clearance_mm: number; swap: boolean;
+};
+export type CutPreview = {
+  origin: number[]; u: number[]; v: number[]; normal: number[];
+  islands: { index: number; area_mm2: number; outer: [number, number][][]; holes: [number, number][][] }[];
+};
+export type CutState = {
+  specs: CutSpec[];
+  parts?: { slot: number; stl: string; print_stl: string; hex: string; reoriented: boolean; stats: MeshStats }[];
+  info?: { connectors: { count: number; size_mm: number; depth_mm: number }[]; crumbs: number }[];
+  warnings?: string[]; zip?: string; stamp?: number;
+};
+export type Variant = { index: number; seed: number | null; stl: string; stats: MeshStats; color?: ColorState; cut?: CutState };
 export type QuoteResult = {
   material: number; machine: number; energy: number; labor: number; ai_fee: number;
   subtotal: number; margin: number; total: number; unit_price: number;
@@ -124,6 +138,9 @@ export const api = {
   saveColors: (id: string, i: number, palette: PaletteEntry[], region_slots: number[]) =>
     req<Variant>(`/api/jobs/${id}/variants/${i}/colors`, json("PUT", { palette, region_slots })),
   split: (id: string, i: number, resolution: number) => req<Variant>(`/api/jobs/${id}/variants/${i}/split`, json("POST", { resolution })),
+  previewCuts: (id: string, i: number, cuts: CutSpec[]) => req<{ cuts: CutPreview[] }>(`/api/jobs/${id}/variants/${i}/cuts/preview`, json("POST", { cuts })),
+  applyCuts: (id: string, i: number, cuts: CutSpec[]) => req<Variant>(`/api/jobs/${id}/variants/${i}/cuts`, json("POST", { cuts })),
+  clearCuts: (id: string, i: number) => req<Variant>(`/api/jobs/${id}/variants/${i}/cuts`, { method: "DELETE" }),
   clearColors: (id: string, i: number) => req<Variant>(`/api/jobs/${id}/variants/${i}/colors`, { method: "DELETE" }),
   regionLabels: async (id: string, name: string) => new Uint16Array(await (await fetch(`/api/jobs/${id}/files/${name}?t=${Date.now()}`)).arrayBuffer()),
   quote: (id: string, body: object) => req<QuoteRecord>(`/api/jobs/${id}/quote`, json("POST", body)),

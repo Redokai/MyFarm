@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, brl, hms, Job, Material, pendingViews, QuoteRecord } from "../api";
 import ColorPanel from "./ColorPanel";
+import CutPanel from "./CutPanel";
 import ModelViewer from "./ModelViewer";
 import SizeEditor from "./SizeEditor";
 import Selector from "./Selector";
@@ -13,7 +14,7 @@ export default function JobView({ id, onChanged }: { id: string; onChanged: () =
   const [flat, setFlat] = useState(0);
   const [materials, setMaterials] = useState<Material[]>([]);
   const [q, setQ] = useState({ material_id: 0, quantity: 1, infill_pct: 15, supports: true, use_slicer: true, mode: "single" });
-  const [tab, setTab] = useState<"model" | "colors">("model");
+  const [tab, setTab] = useState<"model" | "colors" | "cuts">("model");
   const [gen, setGen] = useState<GenParamsState | null>(null);  // edição do rascunho; null = valores do pedido
   const [viewsBusy, setViewsBusy] = useState(false);
   const [hasCut, setHasCut] = useState<boolean | null>(null);
@@ -58,7 +59,9 @@ export default function JobView({ id, onChanged }: { id: string; onChanged: () =
   const v = job.variants[sel];
   const mcOk = !!v?.color && v.color.used_slots.length > 1;
   const partsOk = !!v?.color?.parts?.length;
-  const mode = q.mode === "multicolor" && !mcOk ? "single" : q.mode === "parts" && !partsOk ? "single" : q.mode;
+  const cutsOk = !!v?.cut?.parts?.length;
+  const ready: Record<string, boolean> = { multicolor: mcOk, parts: partsOk, cuts: cutsOk };
+  const mode = ready[q.mode] === false ? "single" : q.mode;
 
   const run = async (label: string, fn: () => Promise<unknown>) => {
     setBusy(label);
@@ -148,9 +151,14 @@ export default function JobView({ id, onChanged }: { id: string; onChanged: () =
               <button className={tab === "colors" ? "on" : ""} onClick={() => setTab("colors")}>
                 Cores {v.color ? `(${v.color.used_slots.length})` : ""}
               </button>
+              <button className={tab === "cuts" ? "on" : ""} onClick={() => setTab("cuts")}>
+                Cortes {v.cut?.parts ? `(${v.cut.parts.length} peças)` : ""}
+              </button>
             </div>
             {tab === "colors" ? (
               <ColorPanel job={job} v={v} onUpdated={load} />
+            ) : tab === "cuts" ? (
+              <CutPanel key={`${v.index}-${v.stats.size_mm.join("x")}`} job={job} v={v} onUpdated={load} />
             ) : (
               <ModelViewer
                 url={`${api.fileUrl(job.id, v.stl)}?t=${stamp}`}
@@ -206,11 +214,14 @@ export default function JobView({ id, onChanged }: { id: string; onChanged: () =
               Multicolor ({v.color?.used_slots.length ?? 0} cores, troca automática)
             </button>
             <button className={mode === "parts" ? "on" : ""} disabled={!partsOk} title={partsOk ? "" : "Separe as peças na aba Cores"} onClick={() => setQ({ ...q, mode: "parts" })}>
-              Peças separadas ({v.color?.parts?.length ?? 0}) + colagem
+              Peças por cor ({v.color?.parts?.length ?? 0}) + colagem
+            </button>
+            <button className={mode === "cuts" ? "on" : ""} disabled={!cutsOk} title={cutsOk ? "" : "Corte o modelo na aba Cortes"} onClick={() => setQ({ ...q, mode: "cuts" })}>
+              Peças cortadas ({v.cut?.parts?.length ?? 0}) + montagem
             </button>
           </div>
           <div className="grid3">
-            <label>{mode === "single" ? "Material" : "Material padrão (cores sem material)"}
+            <label>{mode === "single" || mode === "cuts" ? "Material" : "Material padrão (cores sem material)"}
               <select value={q.material_id} onChange={(e) => setQ({ ...q, material_id: Number(e.target.value) })}>
                 {materials.map((m) => <option key={m.id} value={m.id}>{m.name} — {brl(m.cost_per_kg)}/kg{m.orca_filament ? "" : " (sem perfil Orca)"}</option>)}
               </select>
@@ -238,6 +249,7 @@ function QuoteCard({ r, job }: { r: QuoteRecord; job: Job }) {
     `Material: ${r.inputs.material} · Quantidade: ${r.inputs.quantity}`,
     ...(r.inputs.mode === "multicolor" ? ["Impressão multicolorida (troca automática de filamento)"] : []),
     ...(r.inputs.mode === "parts" ? [`Peças impressas separadamente por cor e coladas (${r.slice.parts?.length ?? 0} peças)`] : []),
+    ...(r.inputs.mode === "cuts" ? [`Modelo dividido em ${r.slice.parts?.length ?? 0} peças com encaixe, impressas separadamente e montadas`] : []),
     `Tempo estimado de impressão: ${hms(r.slice.print_time_s * (r.inputs.quantity as number))}`,
     `Valor unitário: ${brl(x.unit_price)}`,
     `Total: ${brl(x.total)}`,
@@ -246,7 +258,7 @@ function QuoteCard({ r, job }: { r: QuoteRecord; job: Job }) {
     <div className="quote">
       <div className="head">
         <strong>{brl(x.total)}</strong>
-        <small>{new Date(r.created_at).toLocaleString("pt-BR")} · var. {r.variant + 1} · {r.inputs.material} × {r.inputs.quantity} · {r.slice.source === "orca" ? "OrcaSlicer" : "estimativa"}{r.inputs.mode && r.inputs.mode !== "single" ? ` · ${r.inputs.mode === "parts" ? "peças separadas" : "multicolor"}` : ""}</small>
+        <small>{new Date(r.created_at).toLocaleString("pt-BR")} · var. {r.variant + 1} · {r.inputs.material} × {r.inputs.quantity} · {r.slice.source === "orca" ? "OrcaSlicer" : "estimativa"}{r.inputs.mode && r.inputs.mode !== "single" ? ` · ${r.inputs.mode === "parts" ? "peças por cor" : r.inputs.mode === "cuts" ? "peças cortadas" : "multicolor"}` : ""}</small>
       </div>
       <table>
         <tbody>

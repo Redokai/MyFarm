@@ -28,6 +28,16 @@ A foto de frente esconde a profundidade: um cone apontando para a câmera e um s
 
 Em um pedido concluído (ou com erro), **Revisar vistas e parâmetros** abre um rascunho com a mesma foto, recorte, vistas e parâmetros. Nele dá para refazer, trocar ou baixar e editar cada vista, e mudar modelo, octree, steps, guidance, variações, seed, altura e base antes de gerar. O pedido original não é alterado.
 
+## Cortes com encaixe
+
+Aba **Cortes** de cada variação: até 6 planos (horizontal ou vertical, com inclinação), cortados por booleana exata, com faces planas e fechadas.
+
+- **Seções:** um plano pode atravessar mais de uma parte (ex.: pescoço e trança). Clique na seção, no modelo ou na lista, para escolher entre cortar e manter inteira.
+- **Encaixes:** cubo, trapézio ou cone, de 1 a 4 por seção, com folga ajustável (0,15 mm por lado). Largura e profundidade automáticas se ficarem em 0. Se o tamanho pedido não couber, ele é reduzido com aviso; seções finas demais ficam sem encaixe.
+- **Saída:** um STL por peça, já na mesa, e um ZIP. O orçamento **Peças cortadas + montagem** fatia cada peça e soma a mão de obra de montagem.
+
+Ao redimensionar o modelo, a posição dos cortes é mantida, mas é preciso cortar de novo.
+
 ## Multicolor (até 4 cores)
 
 Aba **Cores** de cada variação:

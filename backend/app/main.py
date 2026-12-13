@@ -17,7 +17,7 @@ from sqlmodel import Session, select
 from .config import AI_MODELS, MV_MODELS, ROOT, VIEW_NAMES, settings
 from .models import Job, Material, QuoteRecord, engine, get_setting, init_db, set_setting
 from .pricing import PriceInputs, Rates, compute_quote
-from . import colorsvc
+from . import colorsvc, cutsvc
 from .slicer import orca
 from .worker import build_variant, enqueue, job_dir, queue_size, start_worker
 
@@ -540,6 +540,9 @@ def reprocess(job_id: str, index: int, body: dict = Body(...)):
             cs = colorsvc.after_reprocess(job_dir(job_id), index, old_mesh, v, new_v)
             if cs:
                 new_v["color"] = cs
+        cut = cutsvc.after_reprocess(job_dir(job_id), index, v)
+        if cut:
+            new_v["cut"] = cut
         variants = list(job.variants)
         variants[index] = new_v
         job.variants, job.params, job.selected = variants, params, index
@@ -665,6 +668,57 @@ def clear_colors(job_id: str, index: int):
         return _save_color(s, job, index, None)
 
 
+# ------------------------------------------------------------------ cortes planos com encaixe
+_cut_lock = threading.Lock()
+
+
+@app.post("/api/jobs/{job_id}/variants/{index}/cuts/preview")
+def preview_cuts(job_id: str, index: int, body: dict = Body(...)):
+    """Seções que cada plano atravessa (para desenhar e escolher quais cortar). body: cuts[]"""
+    with Session(engine) as s:
+        _, v = _variant(s, job_id, index)
+    try:
+        with _cut_lock:
+            return cutsvc.preview(job_dir(job_id), v, body.get("cuts"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+def _save_cut(job_id: str, index: int, state: dict | None) -> dict:
+    with Session(engine) as s:
+        job, _ = _variant(s, job_id, index)
+        variants = [dict(x) for x in job.variants]
+        variants[index].pop("cut", None)
+        if state:
+            variants[index]["cut"] = state
+        job.variants = variants
+        s.add(job)
+        s.commit()
+        s.refresh(job)
+        return job.variants[index]
+
+
+@app.post("/api/jobs/{job_id}/variants/{index}/cuts")
+def apply_cuts(job_id: str, index: int, body: dict = Body(...)):
+    """Corta o modelo e aplica os encaixes. body: cuts[] (ver mesh.cut.CutSpec)"""
+    with Session(engine) as s:
+        _, v = _variant(s, job_id, index)
+    try:
+        with _cut_lock:
+            state = cutsvc.apply(job_dir(job_id), index, v, body.get("cuts"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return _save_cut(job_id, index, state)
+
+
+@app.delete("/api/jobs/{job_id}/variants/{index}/cuts")
+def clear_cuts(job_id: str, index: int):
+    with Session(engine) as s:
+        _variant(s, job_id, index)
+    cutsvc.clear_files(job_dir(job_id), index)
+    return _save_cut(job_id, index, None)
+
+
 # ------------------------------------------------------------------ orçamento
 def _slicer_overrides(cfg: dict) -> dict:
     return {
@@ -675,12 +729,13 @@ def _slicer_overrides(cfg: dict) -> dict:
 
 @app.post("/api/jobs/{job_id}/quote")
 def make_quote(job_id: str, body: dict = Body(...)):
-    """body: variant, mode (single|multicolor|parts), material_id, quantity, use_slicer,
+    """body: variant, mode (single|multicolor|parts|cuts), material_id, quantity, use_slicer,
     machine, process, infill_pct, supports, rates{...}
 
     single     — uma cor, material escolhido.
     multicolor — 3MF pintado, um filamento por cor da paleta (até 4), trocas de cor incluídas no tempo.
     parts      — cada cor é uma peça separada; fatia cada uma e soma, + colagem por peça.
+    cuts       — igual a parts, com as peças dos cortes planos, todas no material escolhido.
     """
     mode = body.get("mode", "single")
     with Session(engine) as s:
@@ -758,11 +813,11 @@ def make_quote(job_id: str, body: dict = Body(...)):
         if sr.gcode_path:
             slice_info["gcode"] = str(sr.gcode_path.relative_to(d)).replace("\\", "/")
 
-    elif mode == "parts":
-        cs = v.get("color") or {}
+    elif mode in ("parts", "cuts"):
+        cs = v.get("color" if mode == "parts" else "cut") or {}
         if not cs.get("parts"):
-            raise HTTPException(400, "Separe as peças antes de orçar por peças")
-        palette = cs["palette"]
+            raise HTTPException(400, "Separe as peças antes de orçar por peças" if mode == "parts" else "Aplique os cortes antes de orçar por peças cortadas")
+        palette = cs.get("palette") or []  # peças de corte não têm paleta: usam o material escolhido
         total_t, fil, per_part = 0.0, [], []
         for part in cs["parts"]:
             m = slot_material(part["slot"], palette)
@@ -770,8 +825,8 @@ def make_quote(job_id: str, body: dict = Body(...)):
             if can_slice and m.orca_filament:
                 try:
                     with _slice_lock:
-                        sr = orca.slice_stl(d / part["stl"], slicer_cfg["machine"], slicer_cfg["process"], m.orca_filament,
-                                            d / f"slice_{vi}_p{part['slot'] + 1}", _slicer_overrides(slicer_cfg))
+                        sr = orca.slice_stl(d / part.get("print_stl", part["stl"]), slicer_cfg["machine"], slicer_cfg["process"], m.orca_filament,
+                                            d / f"slice_{vi}_{'p' if mode == 'parts' else 'c'}{part['slot'] + 1}", _slicer_overrides(slicer_cfg))
                 except Exception as e:  # noqa: BLE001
                     slice_info.setdefault("slicer_error", str(e)[-800:])
             if sr is None:
@@ -784,11 +839,11 @@ def make_quote(job_id: str, body: dict = Body(...)):
                              "gcode": str(sr.gcode_path.relative_to(d)).replace("\\", "/") if sr.gcode_path else None})
         n_parts = len(cs["parts"])
         inputs = PriceInputs(sum(g for g, _ in fil), total_t, qty, filaments=fil, extra_labor_min=rates.assembly_min_per_part * n_parts)
-        mat_label = " + ".join(f"{p['material']} ({p['hex']})" for p in per_part)
+        mat_label = " + ".join(f"{p['material']} ({p['hex']})" for p in per_part) if mode == "parts" else default_mat.name
         slice_info.update({"source": "orca" if all(p["source"] == "orca" for p in per_part) else "estimate",
                            "print_time_s": total_t, "filament_g": round(sum(g for g, _ in fil), 2), "parts": per_part})
     else:
-        raise HTTPException(400, "mode deve ser single, multicolor ou parts")
+        raise HTTPException(400, "mode deve ser single, multicolor, parts ou cuts")
 
     q = compute_quote(inputs, rates)
     rec = QuoteRecord(

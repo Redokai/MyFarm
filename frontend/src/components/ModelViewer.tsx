@@ -1,6 +1,6 @@
 import { Canvas, ThreeEvent, useLoader } from "@react-three/fiber";
 import { Bounds, Grid, OrbitControls } from "@react-three/drei";
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 
@@ -16,6 +16,7 @@ type Props = {
   onPickRegion?: (region: number, button: number) => void;
   parts?: { url: string; hex: string }[] | null;
   explode?: number; // 0..1
+  overlay?: ReactNode; // desenhado em coordenadas do STL (mm, Z para cima)
 };
 
 const BASE = "#d9822b";
@@ -98,7 +99,7 @@ function Parts({ parts, explode }: { parts: { url: string; hex: string }[]; expl
   );
 }
 
-export default function ModelViewer({ url, paint, onPickRegion, parts, explode = 0 }: Props) {
+export default function ModelViewer({ url, paint, onPickRegion, parts, explode = 0, overlay }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   return (
     <div className={`viewer ${onPickRegion ? "painting" : ""}`} ref={wrap} onContextMenu={(e) => onPickRegion && e.preventDefault()}>
@@ -112,6 +113,7 @@ export default function ModelViewer({ url, paint, onPickRegion, parts, explode =
             {parts && parts.length ? <Parts parts={parts} explode={explode} /> : <PaintedModel url={url} paint={paint} onPickRegion={onPickRegion} />}
           </Bounds>
         </Suspense>
+        {overlay && <group rotation={[-Math.PI / 2, 0, 0]}>{overlay}</group>}
         <Grid args={[300, 300]} cellSize={10} sectionSize={50} cellColor="#3a3f45" sectionColor="#59616b" fadeDistance={600} infiniteGrid />
         <OrbitControls makeDefault />
         <axesHelper args={[20]} />
