@@ -191,6 +191,20 @@ def overlay(image: Image.Image, mask: np.ndarray, points=None, box=None, max_sid
     return img
 
 
+def _segmenter_unload(self: "Segmenter") -> None:
+    """Libera a GPU (os modelos voltam a carregar sob demanda na próxima seleção)."""
+    import gc
+
+    import torch
+
+    with self._lock:
+        self._sam = self._dino = None
+        gc.collect()
+        torch.cuda.empty_cache()
+
+
+Segmenter.unload = _segmenter_unload
+
 _segmenter: Segmenter | None = None
 
 

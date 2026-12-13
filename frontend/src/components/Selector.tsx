@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
 import { api, Detection, Job, Selection } from "../api";
+import { pendingViews } from "../api";
 
 type Pt = [number, number, number];
 type Tool = "add" | "remove" | "box";
 
-export default function Selector({ job, onStarted }: { job: Job; onStarted: () => void }) {
+export default function Selector({ job, onStarted, blocked = "" }: { job: Job; onStarted: () => void; blocked?: string }) {
   const initial: Selection | null = job.params.selection ?? null;
   const [sel, setSel] = useState<Selection | null>(initial);
   const [points, setPoints] = useState<Pt[]>(initial?.points ?? []);
@@ -162,7 +163,9 @@ export default function Selector({ job, onStarted }: { job: Job; onStarted: () =
           ) : (
             <p className="muted">Sem seleção: a foto inteira será usada com remoção de fundo automática.</p>
           )}
-          <button className="primary" disabled={!!busy} onClick={start}>Gerar modelo 3D</button>
+          <button className="primary" disabled={!!busy || !!blocked || pendingViews(job).length > 0} onClick={start}>Gerar modelo 3D</button>
+          {blocked && <small className="warn">{blocked}</small>}
+          {pendingViews(job).length > 0 && <small className="warn">Aceite ou rejeite as vistas geradas (abaixo) antes de gerar.</small>}
           {Object.keys(job.views ?? {}).length > 0 && (
             <small className="muted">+ {Object.keys(job.views ?? {}).length} vista(s) extra(s) abaixo → modelo multivista (2mv)</small>
           )}

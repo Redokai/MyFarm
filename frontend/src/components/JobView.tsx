@@ -13,6 +13,7 @@ export default function JobView({ id, onChanged }: { id: string; onChanged: () =
   const [materials, setMaterials] = useState<Material[]>([]);
   const [q, setQ] = useState({ material_id: 0, quantity: 1, infill_pct: 15, supports: true, use_slicer: true, mode: "single" });
   const [tab, setTab] = useState<"model" | "colors">("model");
+  const [viewsBusy, setViewsBusy] = useState(false);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
   const [stamp, setStamp] = useState(0);
@@ -73,8 +74,8 @@ export default function JobView({ id, onChanged }: { id: string; onChanged: () =
           </div>
         )}
         {job.status === "error" && <pre className="error">{job.error}</pre>}
-        {job.status === "draft" && <Selector job={job} onStarted={() => { setPollKey((k) => k + 1); onChanged(); }} />}
-        {job.status === "draft" && <ViewsPanel job={job} hasCutout={!!job.params.selection} onChange={load} />}
+        {job.status === "draft" && <Selector job={job} blocked={viewsBusy ? "Aguarde a geração das vistas terminar." : ""} onStarted={() => { setPollKey((k) => k + 1); onChanged(); }} />}
+        {job.status === "draft" && <ViewsPanel job={job} hasCutout={!!job.params.selection} onChange={load} onGenerating={setViewsBusy} />}
 
         {job.kind === "ai" && job.status !== "draft" && (
           <div className="thumbs">

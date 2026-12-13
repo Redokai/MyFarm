@@ -16,13 +16,13 @@ Imagem do cliente → modelo 3D (Hunyuan3D-2, local na GPU) → STL limpo e em e
 A foto de frente esconde a profundidade: um cone apontando para a câmera e um seio arredondado parecem iguais. Na etapa de seleção, o painel **Vistas extras** aceita a lateral esquerda (rosto virado para a esquerda da imagem), as costas e a lateral direita. Com qualquer vista presente, a geração usa o **Hunyuan3D-2mv**, que funde todas as vistas num único modelo.
 
 - **Fotos reais:** "Enviar foto" em cada vista. O fundo é removido automaticamente.
-- **Por IA (MV-Adapter):** gera as vistas a partir do recorte da frente, com prompt e prompt negativo para corrigir o que a frente não mostra. Requer o MV-Adapter em `vendor/MV-Adapter`:
+- **Por IA (MV-Adapter):** gera as vistas a partir do recorte da frente, com prompt e prompt negativo para corrigir o que a frente não mostra (~4 min na RTX 5070 Ti, com barra de progresso). As vistas geradas entram como **aguardando aceite**: aceite cada uma, ou rejeite e gere de novo só as rejeitadas com outro prompt ou seed. O botão "Gerar modelo 3D" fica bloqueado enquanto houver vista pendente. Requer o MV-Adapter em `vendor/MV-Adapter`:
 
   ```
   git clone https://github.com/huanngzh/MV-Adapter vendor/MV-Adapter
   ```
 
-  Na primeira execução, ele baixa o SDXL base (~7 GB), o VAE fp16-fix e o adaptador.
+  Na primeira execução, ele baixa o SDXL base (~7 GB), o VAE fp16-fix e o adaptador. O pacote é usado direto do clone (sem `pip install`); as funções de câmera que dependem de `nvdiffrast`/`triton` foram portadas em `backend/app/ai/views.py`.
 
 ## Multicolor (até 4 cores)
 

@@ -49,6 +49,10 @@ export type Job = {
   views?: Partial<Record<ViewName, number>>;
 };
 export type ViewName = "left" | "back" | "right";
+export type ViewsProgress = { running: boolean; stage?: "queue" | "load" | "encode" | "denoise" | "decode"; step?: number; total?: number; elapsed?: number; views?: ViewName[] };
+export type ViewMeta = { source: "ai" | "photo"; status: "pending" | "accepted"; prompt?: string; negative_prompt?: string; seed?: number };
+export const pendingViews = (job: Job): ViewName[] =>
+  (Object.keys(job.views ?? {}) as ViewName[]).filter((n) => (job.params.views_meta?.[n] as ViewMeta | undefined)?.status === "pending");
 export type Selection = { points: [number, number, number][]; box: number[] | null; area_pct: number; stamp: number };
 export type Detection = { box: number[]; score: number; label: string };
 export type Material = { id?: number; name: string; orca_filament: string; cost_per_kg: number; density: number; active: boolean };
@@ -97,6 +101,8 @@ export const api = {
     f.append("image", image);
     return req<Partial<Record<ViewName, number>>>(`/api/jobs/${id}/views/${name}`, { method: "POST", body: f });
   },
+  viewsProgress: (id: string) => req<ViewsProgress>(`/api/jobs/${id}/views-progress`),
+  acceptView: (id: string, name: ViewName) => req<Partial<Record<ViewName, number>>>(`/api/jobs/${id}/views/${name}/accept`, { method: "POST" }),
   deleteView: (id: string, name: ViewName) => req<Partial<Record<ViewName, number>>>(`/api/jobs/${id}/views/${name}`, { method: "DELETE" }),
   generateViews: (id: string, body: { views: ViewName[]; prompt: string; negative_prompt: string; seed: number }) =>
     req<{ views: Partial<Record<ViewName, number>> }>(`/api/jobs/${id}/generate-views`, json("POST", body)),

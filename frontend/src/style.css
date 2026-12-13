@@ -113,3 +113,16 @@ table.parts td { padding: 4px 6px 4px 0; border-bottom: 1px solid #f0ede7; }
 .view small { font-size: 11px; }
 .views textarea { width: 100%; font: inherit; font-size: 13px; }
 .button.small, button.small, label.small { font-size: 12px; padding: 3px 8px; }
+.view.pending { border-color: #e0a100; box-shadow: 0 0 0 2px #fbefc8; }
+.badge { font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 9px; vertical-align: middle; }
+.badge.warn { background: #fbefc8; color: #8a5a00; }
+.badge.ok { background: #e3f4e6; color: #2c6e3a; }
+.approval { background: #fff8e6; border: 1px solid #f0d58a; border-radius: 8px; padding: 8px 10px; align-items: center; }
+.approval .warn { flex: 1; font-size: 13px; }
+.spinner { width: 22px; height: 22px; border: 3px solid #f1d9bd; border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.view .empty.loading { flex-direction: column; gap: 6px; background: #fdf6ee; }
+.views-loader { display: flex; gap: 12px; align-items: center; background: #fdf6ee; border: 1px solid #f1d9bd; border-radius: 8px; padding: 10px 12px; margin: 6px 0; }
+.views-loader .grow { flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.views-loader .bar { height: 6px; background: #f1e4d4; border-radius: 4px; overflow: hidden; }
+.views-loader .bar i { display: block; height: 100%; background: var(--accent); transition: width .8s ease; }

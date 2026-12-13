@@ -204,6 +204,11 @@ def start_job(job_id: str, body: dict = Body(default={})):
         params = {**job.params, **body}
         if params.get("model", "2mini") not in AI_MODELS:
             raise HTTPException(400, "Modelo inválido")
+        if job_id in _views_progress:
+            raise HTTPException(409, "Aguarde a geração das vistas terminar")
+        pending = _pending_views(job) if params.get("use_views", True) else []
+        if pending:
+            raise HTTPException(409, f"Aceite ou rejeite as vistas geradas antes de gerar o 3D: {', '.join(pending)}")
         views = list(_views_of(job_id)) if params.get("use_views", True) else []
         if views:
             params["views"] = views
@@ -269,6 +274,31 @@ def _views_of(job_id: str) -> dict[str, int]:
 
 
 # ------------------------------------------------------------------ vistas extras (multivista)
+# params["views_meta"][nome] = {source: "ai"|"photo", status: "pending"|"accepted", prompt?, negative_prompt?, seed?}
+# Vistas geradas por IA entram como "pending" e precisam de aceite humano antes da geração 3D.
+def _set_view_meta(job_id: str, updates: dict[str, dict | None]) -> dict:
+    with Session(engine) as s:
+        job = s.get(Job, job_id)
+        params = dict(job.params)
+        meta = dict(params.get("views_meta") or {})
+        for name, m in updates.items():
+            if m is None:
+                meta.pop(name, None)
+            else:
+                meta[name] = m
+        params["views_meta"] = meta
+        job.params = params
+        s.add(job)
+        s.commit()
+        return meta
+
+
+def _pending_views(job: Job) -> list[str]:
+    meta = job.params.get("views_meta") or {}
+    present = _views_of(job.id)
+    return [n for n in present if (meta.get(n) or {}).get("status") == "pending"]
+
+
 def _check_view(name: str) -> None:
     if name not in VIEW_NAMES:
         raise HTTPException(400, f"Vista deve ser uma de {', '.join(VIEW_NAMES)}")
@@ -285,6 +315,7 @@ async def upload_view(job_id: str, name: str, image: UploadFile = File(...)):
     except Exception:
         raise HTTPException(400, "Imagem inválida")
     img.save(job_dir(job_id) / f"view_{name}.png")
+    _set_view_meta(job_id, {name: {"source": "photo", "status": "accepted"}})
     return _views_of(job_id)
 
 
@@ -292,7 +323,36 @@ async def upload_view(job_id: str, name: str, image: UploadFile = File(...)):
 def delete_view(job_id: str, name: str):
     _check_view(name)
     (job_dir(job_id) / f"view_{name}.png").unlink(missing_ok=True)
+    _set_view_meta(job_id, {name: None})
     return _views_of(job_id)
+
+
+@app.post("/api/jobs/{job_id}/views/{name}/accept")
+def accept_view(job_id: str, name: str):
+    """Aceite humano de uma vista gerada por IA (rejeitar = DELETE ou gerar de novo com outro prompt)."""
+    _check_view(name)
+    with Session(engine) as s:
+        job = _draft(s, job_id)
+        meta = dict((job.params.get("views_meta") or {}).get(name) or {"source": "photo"})
+    if name not in _views_of(job_id):
+        raise HTTPException(404, "Vista não existe")
+    meta["status"] = "accepted"
+    _set_view_meta(job_id, {name: meta})
+    return _views_of(job_id)
+
+
+_views_progress: dict[str, dict] = {}
+
+
+@app.get("/api/jobs/{job_id}/views-progress")
+def views_progress(job_id: str):
+    """Progresso da geração de vistas (para o loader). running=False quando não há geração em curso."""
+    import time as _t
+
+    p = _views_progress.get(job_id)
+    if not p:
+        return {"running": False}
+    return {**{k: v for k, v in p.items() if k != "t0"}, "elapsed": round(_t.time() - p["t0"], 1)}
 
 
 @app.post("/api/jobs/{job_id}/generate-views")
@@ -322,16 +382,38 @@ def generate_views(job_id: str, body: dict = Body(default={})):
         steps=int(body.get("steps", 40)),
     )
     gen = get_generator()
+    import time as _t
+
+    t0 = _t.time()
+
+    def progress(stage: str, step: int, total: int) -> None:
+        _views_progress[job_id] = {"running": True, "stage": stage, "step": step, "total": total, "t0": t0, "views": names}
+
+    if job_id in _views_progress:
+        raise HTTPException(409, "Já há uma geração de vistas em andamento para este pedido")
+    _views_progress[job_id] = {"running": True, "stage": "queue", "step": 0, "total": vp.steps, "t0": t0, "views": names}
+    try:
+        return _generate_views_locked(job_id, d, front, names, vp, V, gen, progress)
+    finally:
+        _views_progress.pop(job_id, None)
+
+
+def _generate_views_locked(job_id, d, front, names, vp, V, gen, progress):
     vg = V.get_view_generator()
-    with gen._lock:  # a GPU é uma só: tira o Hunyuan da memória enquanto gera as vistas
+    with gen._lock:  # a GPU é uma só: tira o Hunyuan e o segmentador da memória enquanto gera as vistas
         gen.unload()
+        from .ai.segment import get_segmenter
+
+        get_segmenter().unload()
         try:
-            out = vg.generate(Image.open(front), vp)
+            out = vg.generate(Image.open(front), vp, progress)
         finally:
             vg.unload()
     for n in names:
         out[n].save(d / f"view_{n}.png")
     out["grid"].save(d / "views_grid.png")
+    info = {"source": "ai", "status": "pending", "prompt": vp.prompt, "negative_prompt": vp.negative_prompt, "seed": vp.seed}
+    _set_view_meta(job_id, {n: dict(info) for n in names})
     return {"views": _views_of(job_id), "prompt": vp.prompt, "negative_prompt": vp.negative_prompt, "seed": vp.seed}
 
 

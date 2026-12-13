@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, Job, ViewName } from "../api";
+import { api, Job, pendingViews, ViewMeta, ViewName, ViewsProgress } from "../api";
 
 const VIEWS: { name: ViewName; label: string; hint: string }[] = [
   { name: "left", label: "Lateral esquerda", hint: "lado esquerdo do personagem: rosto virado para a esquerda da imagem" },
@@ -10,7 +10,9 @@ const DEFAULT_PROMPT = "high quality, 3d figurine, toy, clean studio render, con
 const DEFAULT_NEG = "watermark, ugly, deformed, noisy, blurry, low contrast, extra limbs, text";
 
 /** Vistas extras para o Hunyuan3D-2mv: geradas por IA (com prompt de correção) ou fotos reais. */
-export default function ViewsPanel({ job, hasCutout, onChange }: { job: Job; hasCutout: boolean; onChange: () => Promise<unknown> }) {
+export default function ViewsPanel({ job, hasCutout, onChange, onGenerating }: {
+  job: Job; hasCutout: boolean; onChange: () => Promise<unknown>; onGenerating?: (running: boolean) => void;
+}) {
   const views = job.views ?? {};
   const [aiOk, setAiOk] = useState<boolean | null>(null);
   const [want, setWant] = useState<ViewName[]>(["left", "back"]);
@@ -20,14 +22,48 @@ export default function ViewsPanel({ job, hasCutout, onChange }: { job: Job; has
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
 
+  const [prog, setProg] = useState<ViewsProgress>({ running: false });
+  const [watch, setWatch] = useState(0);
+
   useEffect(() => { api.health().then((h) => setAiOk(!!h.views_ai)).catch(() => setAiOk(false)); }, []);
+
+  // loader: acompanha a geração (também se a página foi recarregada no meio dela)
+  useEffect(() => {
+    let alive = true;
+    let wasRunning = false;
+    const tick = async () => {
+      try {
+        const p = await api.viewsProgress(job.id);
+        if (!alive) return;
+        setProg(p);
+        if (p.running) wasRunning = true;
+        else if (wasRunning) { wasRunning = false; await onChange(); }
+      } catch { /* servidor ocupado: tenta de novo */ }
+    };
+    tick();
+    const t = window.setInterval(tick, 1000);
+    return () => { alive = false; window.clearInterval(t); };
+  }, [job.id, watch]);
 
   const run = async (label: string, fn: () => Promise<unknown>) => {
     setBusy(label); setErr("");
     try { await fn(); await onChange(); } catch (e: any) { setErr(e.message); } finally { setBusy(""); }
   };
-  const generate = (s = seed) => run("Gerando vistas (1–2 min)", () => api.generateViews(job.id, { views: want, prompt, negative_prompt: neg, seed: s }));
+  const generate = (s = seed) => {
+    setProg({ running: true, stage: "queue", step: 0, total: 40, elapsed: 0, views: want });
+    setWatch((w) => w + 1);
+    return run("", () => api.generateViews(job.id, { views: want, prompt, negative_prompt: neg, seed: s }));
+  };
+  const generating = prog.running;
+  useEffect(() => { onGenerating?.(generating); }, [generating]);
   const n = Object.keys(views).length;
+  const meta = (job.params.views_meta ?? {}) as Partial<Record<ViewName, ViewMeta>>;
+  const pending = pendingViews(job);
+  const reject = (name: ViewName) => run("Rejeitando", async () => {
+    await api.deleteView(job.id, name);
+    if (!want.includes(name)) setWant([...want, name]);
+  });
+  const acceptAll = () => run("Aceitando", async () => { for (const v of pending) await api.acceptView(job.id, v); });
 
   return (
     <div className="views">
@@ -38,14 +74,27 @@ export default function ViewsPanel({ job, hasCutout, onChange }: { job: Job; has
       </p>
       <div className="viewgrid">
         {VIEWS.map((v) => (
-          <div key={v.name} className="view">
-            <strong>{v.label}</strong>
-            {views[v.name] ? (
+          <div key={v.name} className={`view ${meta[v.name]?.status === "pending" ? "pending" : ""}`}>
+            <strong>
+              {v.label}{" "}
+              {views[v.name] && (meta[v.name]?.status === "pending"
+                ? <span className="badge warn">aguardando aceite</span>
+                : <span className="badge ok">{meta[v.name]?.source === "ai" ? "IA · aceita" : "foto"}</span>)}
+            </strong>
+            {generating && prog.views?.includes(v.name) ? (
+              <div className="empty loading"><span className="spinner" /><small>gerando…</small></div>
+            ) : views[v.name] ? (
               <img src={`${api.fileUrl(job.id, `view_${v.name}.png`)}?t=${views[v.name]}`} alt="" />
             ) : (
               <div className="empty muted">sem vista</div>
             )}
             <small className="muted">{v.hint}</small>
+            {views[v.name] && meta[v.name]?.status === "pending" && (
+              <div className="row">
+                <button className="primary small" disabled={!!busy} onClick={() => run("Aceitando", () => api.acceptView(job.id, v.name))}>Aceitar</button>
+                <button className="small" disabled={!!busy} onClick={() => reject(v.name)}>Rejeitar</button>
+              </div>
+            )}
             <div className="row">
               <label className="button small">
                 Enviar foto
@@ -55,18 +104,29 @@ export default function ViewsPanel({ job, hasCutout, onChange }: { job: Job; has
                   e.target.value = "";
                 }} />
               </label>
-              {views[v.name] && <button className="small" disabled={!!busy} onClick={() => run("Removendo", () => api.deleteView(job.id, v.name))}>Remover</button>}
+              {views[v.name] && meta[v.name]?.status !== "pending" &&
+                <button className="small" disabled={!!busy} onClick={() => run("Removendo", () => api.deleteView(job.id, v.name))}>Remover</button>}
               {aiOk && <label className="row small"><input type="checkbox" checked={want.includes(v.name)}
                 onChange={(e) => setWant(e.target.checked ? [...want, v.name] : want.filter((x) => x !== v.name))} /> gerar</label>}
             </div>
           </div>
         ))}
       </div>
+      {generating && <ViewsLoader p={prog} />}
+      {!generating && pending.length > 0 && (
+        <div className="row approval">
+          <span className="warn">
+            {pending.length} vista(s) gerada(s) aguardando sua revisão. Confira se as laterais estão em perfil e se os
+            detalhes batem com a foto. Para corrigir, rejeite, ajuste o prompt abaixo e gere de novo só as rejeitadas.
+          </span>
+          <button className="primary" disabled={!!busy} onClick={acceptAll}>Aceitar todas</button>
+        </div>
+      )}
       {aiOk === false && (
         <p className="warn">Geração de vistas por IA indisponível (MV-Adapter não instalado). Fotos enviadas funcionam normalmente.</p>
       )}
       {aiOk && (
-        <details open={n === 0}>
+        <details open={n === 0 || pending.length > 0 || want.some((w) => !views[w])}>
           <summary>Gerar vistas por IA (MV-Adapter)</summary>
           <label>Prompt — descreva o que a frente não mostra
             <textarea rows={2} value={prompt} onChange={(e) => setPrompt(e.target.value)}
@@ -77,15 +137,50 @@ export default function ViewsPanel({ job, hasCutout, onChange }: { job: Job; has
           </label>
           <div className="row">
             <label>Seed<input type="number" value={seed} onChange={(e) => setSeed(Number(e.target.value))} /></label>
-            <button className="primary" disabled={!!busy || !hasCutout || !want.length} onClick={() => generate()}>Gerar vistas</button>
-            <button disabled={!!busy || !hasCutout || !want.length} onClick={() => { const s = Math.floor(Math.random() * 1e6); setSeed(s); generate(s); }}>Outra tentativa</button>
+            <button className="primary" disabled={!!busy || generating || !hasCutout || !want.length} onClick={() => generate()}>Gerar vistas</button>
+            <button disabled={!!busy || generating || !hasCutout || !want.length} onClick={() => { const s = Math.floor(Math.random() * 1e6); setSeed(s); generate(s); }}>Outra tentativa</button>
             {!hasCutout && <span className="muted">Selecione o objeto primeiro.</span>}
           </div>
-          <small className="muted">Prompts em inglês funcionam melhor. As vistas geradas substituem as marcadas acima.</small>
+          <small className="muted">
+            Prompts em inglês funcionam melhor. Só as vistas marcadas em “gerar” são substituídas (~4 min na 5070 Ti);
+            elas voltam como “aguardando aceite”.
+          </small>
         </details>
       )}
-      {busy && <p className="muted">{busy}…</p>}
+      {busy && !generating && <p className="muted">{busy}…</p>}
       {err && <pre className="error">{err}</pre>}
+    </div>
+  );
+}
+
+const STAGES: Record<string, string> = {
+  queue: "Aguardando a GPU (outra geração em andamento)",
+  load: "Carregando o modelo de vistas (SDXL + MV-Adapter)",
+  encode: "Preparando o prompt",
+  denoise: "Gerando as vistas",
+  decode: "Finalizando as imagens",
+};
+
+function ViewsLoader({ p }: { p: ViewsProgress }) {
+  const total = p.total || 40;
+  const step = p.step || 0;
+  // carregar o modelo pesa ~20% do tempo; os passos de difusão, o resto
+  const pct = p.stage === "denoise" || p.stage === "decode" ? 20 + (80 * step) / total : p.stage === "encode" ? 18 : p.stage === "load" ? 8 : 2;
+  const elapsed = p.elapsed || 0;
+  const eta = pct > 25 ? Math.max(0, (elapsed / pct) * (100 - pct)) : null;
+  const fmt = (s: number) => (s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s)} s`);
+  return (
+    <div className="views-loader" role="status" aria-live="polite">
+      <span className="spinner" />
+      <div className="grow">
+        <strong>{STAGES[p.stage || "queue"]}</strong>
+        <div className="bar"><i style={{ width: `${pct}%` }} /></div>
+        <small className="muted">
+          {p.stage === "denoise" || p.stage === "decode" ? `Passo ${step}/${total} · ` : ""}
+          {fmt(elapsed)} decorridos{eta != null ? ` · ~${fmt(eta)} restantes` : ""}
+          {p.views?.length ? ` · ${p.views.length} vista(s)` : ""}
+        </small>
+      </div>
     </div>
   );
 }
